@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" class="ns-look">
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>NickSeer</title>
@@ -32,10 +32,13 @@
   <link rel="preconnect" href="https://image.tmdb.org" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=Geist:wght@400;500;600&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/css/styles.css?v=20261101_1700" />
-  <link rel="stylesheet" href="/css/enhance.css?v=20261226_1626" />
+  <link rel="stylesheet" href="/css/enhance.css?v=20261227_0230" />
   <link rel="stylesheet" href="/css/theme.css?v=20261002_0215" />
+  <link rel="stylesheet" href="/css/look.css?v=20261226_2130" />
+  <!-- Settings › General › Design. app.js keeps this in step with the server. -->
+  <script>try { if (localStorage.getItem('ns_look') === 'classic') document.documentElement.classList.remove('ns-look'); } catch (e) { /* new design */ }</script>
 </head>
 <body>
   <div id="ambient" class="ambient"></div>
@@ -83,23 +86,23 @@
       </div>
       <div class="drawer-body">
         <div class="drawer-section-title">Discover</div>
-        <button class="drawer-item active" data-view="home"><span class="d-ic">🏠</span> Home</button>
-        <button class="drawer-item" data-view="movies"><span class="d-ic">🎬</span> Movies</button>
-        <button class="drawer-item" data-view="shows"><span class="d-ic">📺</span> TV Shows</button>
-        <button class="drawer-item" data-view="ai"><span class="d-ic">✨</span> AI Recommendations</button>
-        <button class="drawer-item" data-view="streaming"><span class="d-ic">🍿</span> Streaming Services</button>
-        <button class="drawer-item" data-view="new"><span class="d-ic">🆕</span> New Releases</button>
-        <button class="drawer-item" data-view="boxoffice"><span class="d-ic">🎟️</span> Box Office Top 10</button>
-        <button class="drawer-item" data-view="coming"><span class="d-ic">⏳</span> Coming Soon</button>
-        <button class="drawer-item" data-view="live"><span class="d-ic">🔴</span> Live Streaming</button>
+        <button class="drawer-item active" data-view="home"><span class="d-ic"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg></span> Home</button>
+        <button class="drawer-item" data-view="movies"><span class="d-ic"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M8 3v18M16 3v18M3 8h5M3 12h18M3 16h5M16 8h5M16 16h5"/></svg></span> Movies</button>
+        <button class="drawer-item" data-view="shows"><span class="d-ic"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="13" rx="2"/><path d="M8 21h8"/></svg></span> TV Shows</button>
+        <button class="drawer-item" data-view="ai"><span class="d-ic"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9zM19 16v4M17 18h4"/></svg></span> AI Recommendations</button>
+        <button class="drawer-item" data-view="streaming"><span class="d-ic"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M10 8.5v7l5.5-3.5z"/></svg></span> Streaming Services</button>
+        <button class="drawer-item" data-view="new"><span class="d-ic"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg></span> New Releases</button>
+        <button class="drawer-item" data-view="boxoffice"><span class="d-ic"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V11M10 20V4M16 20v-7M21 20H3"/></svg></span> Box Office Top 10</button>
+        <button class="drawer-item" data-view="coming"><span class="d-ic"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg></span> Coming Soon</button>
+        <button class="drawer-item" data-view="live"><span class="d-ic"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="2"/><path d="M7.8 7.8a6 6 0 0 0 0 8.4M16.2 7.8a6 6 0 0 1 0 8.4M5 5a10 10 0 0 0 0 14M19 5a10 10 0 0 1 0 14"/></svg></span> Live Streaming</button>
 
         <div class="drawer-section-title">Manage</div>
-        <button class="drawer-item" data-view="requests" id="drawerRequestsBtn"><span class="d-ic">📋</span> Requests</button>
-        <button class="drawer-item" data-view="status"><span class="d-ic">📥</span> Downloads & Health</button>
-        <button class="drawer-item" data-view="info"><span class="d-ic">ℹ️</span> System Info</button>
-        <button class="drawer-item" id="drawerSettingsBtn"><span class="d-ic">⚙️</span> Settings</button>
-        <button class="drawer-item" id="drawerRefreshBtn"><span class="d-ic">🔄</span> Refresh data</button>
-        <button class="drawer-item" id="drawerProfileBtn"><span class="d-ic">👥</span> Switch Profile</button>
+        <button class="drawer-item" data-view="requests" id="drawerRequestsBtn"><span class="d-ic"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V2.8h6V4M9 10h6M9 14h6"/></svg></span> Requests</button>
+        <button class="drawer-item" data-view="status"><span class="d-ic"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M7 10.5l5 5 5-5M4 20h16"/></svg></span> Downloads & Health</button>
+        <button class="drawer-item" data-view="info"><span class="d-ic"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5M12 7.6v.1"/></svg></span> System Info</button>
+        <button class="drawer-item" id="drawerSettingsBtn"><span class="d-ic"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg></span> Settings</button>
+        <button class="drawer-item" id="drawerRefreshBtn"><span class="d-ic"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 6.3M20 5v6h-6"/></svg></span> Refresh data</button>
+        <button class="drawer-item" id="drawerProfileBtn"><span class="d-ic"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.8a3.5 3.5 0 0 1 0 6.4M18 14.4a6.5 6.5 0 0 1 3.5 5.6"/></svg></span> Switch Profile</button>
       </div>
     </aside>
   </div>
@@ -152,22 +155,22 @@
   <script type="module" src="/js/nav.js"></script>
   <script type="module" src="/js/settings.js"></script>
   <script type="module" src="/js/app.js"></script>
-  <script type="module" src="/js/collections.js?v=20261208_1900"></script>
+  <script type="module" src="/js/collections.js?v=20261226_2130"></script>
   <script type="module" src="/js/logo.js?v=20261109_2400"></script>
   <script type="module" src="/js/brands.js?v=20261109_2100"></script>
-  <script type="module" src="/js/menu.js?v=20261114_2300"></script>
-  <script type="module" src="/js/plexcard.js?v=20261119_1200"></script>
-  <script type="module" src="/js/stats.js?v=20261002_0215"></script>
-  <script type="module" src="/js/live.js?v=20261225_1330"></script>
-  <script type="module" src="/js/libinfo.js?v=20261112_2300"></script>
-  <script type="module" src="/js/info.js?v=20261114_2330"></script>
+  <script type="module" src="/js/menu.js?v=20261226_2130"></script>
+  <script type="module" src="/js/plexcard.js?v=20261226_2130"></script>
+  <script type="module" src="/js/stats.js?v=20261226_2130"></script>
+  <script type="module" src="/js/live.js?v=20261226_2130"></script>
+  <script type="module" src="/js/libinfo.js?v=20261226_2130"></script>
+  <script type="module" src="/js/info.js?v=20261226_2130"></script>
   <script type="module" src="/js/settings-ai.js?v=20261002_0215"></script>
   <script type="module" src="/js/settings-tuning.js?v=20261002_0215"></script>
-  <script type="module" src="/js/aisuggest.js?v=20261002_0215"></script>
-  <script type="module" src="/js/buttons.js?v=20261002_0215"></script>
-  <script type="module" src="/js/approvals.js?v=20261208_1900"></script>
+  <script type="module" src="/js/aisuggest.js?v=20261226_2130"></script>
+  <script type="module" src="/js/buttons.js?v=20261226_2130"></script>
+  <script type="module" src="/js/approvals.js?v=20261226_2130"></script>
   <script type="module" src="/js/roles.js?v=20261002_0215"></script>
-  <script type="module" src="/js/imdb-badge.js?v=20261113_0600"></script>
+  <script type="module" src="/js/imdb-badge.js?v=20261226_2230"></script>
   <script type="module" src="/js/fixes.js?v=20261002_0215"></script>
   <script type="module" src="/js/a2hs.js?v=20261002_0215"></script>
   <script type="module" src="/js/native.js?v=20261112_2300"></script>

@@ -86,10 +86,11 @@ export async function historyDays(days = 30, userIdentifier, length = 600) {
 export async function activity() {
   const d = await cmd('get_activity');
   const sessions = d?.sessions || [];
+  const where = await Promise.all(sessions.map((s) => placeSoon(sessionIp(s))));
   return {
     count: Number(d?.stream_count || sessions.length || 0),
     totalBandwidth: Number(d?.total_bandwidth || 0),
-    sessions: sessions.map((s) => {
+    sessions: sessions.map((s, i) => {
       const res = (s.stream_video_full_resolution || s.video_full_resolution || '').toString();
       const is4k = /4k|2160/i.test(res) || Number(s.video_resolution) >= 2160;
       const vDec = s.stream_video_decision || s.video_decision || s.transcode_decision;
@@ -115,11 +116,51 @@ export async function activity() {
         bandwidth: Number(s.bandwidth || 0),
         ratingKey: s.rating_key, grandparentRatingKey: s.grandparent_rating_key,
         sessionKey: String(s.session_key || s.session_id || s.rating_key || ''),
-        detail: sessionDetail(s)
+        detail: withPlace(sessionDetail(s), where[i])
       };
     })
   };
 }
+
+// Where a remote viewer is, from Tautulli's own GeoIP lookup (city level, and
+// only as good as the provider's records). Answers are kept for a day, failures
+// for ten minutes, so the 10-second activity poll does not repeat them.
+const places = new Map(); // ip -> { value, until }
+const placeInflight = new Map();
+export function isPublicIp(ip) {
+  const v = String(ip || '').trim().toLowerCase().replace(/^::ffff:/, '');
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(v)) {
+    const [a, b] = v.split('.').map(Number);
+    if (v.split('.').some((n) => Number(n) > 255)) return false;
+    return !(a === 0 || a === 10 || a === 127 || a >= 224 || (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168));
+  }
+  return /^[23][0-9a-f]{0,3}:[0-9a-f:]+$/.test(v);
+}
+export function placeText(g) {
+  const ok = (v) => (v && !/^(unknown|none|null)$/i.test(String(v)) ? String(v) : '');
+  const parts = [ok(g?.city), ok(g?.region), ok(g?.country)].filter(Boolean);
+  return parts.filter((p, i) => parts.indexOf(p) === i).join(', ');
+}
+export async function placeOf(ip, lookup = (v) => cmd('get_geoip_lookup', { ip_address: v })) {
+  if (!isPublicIp(ip)) return '';
+  const hit = places.get(ip);
+  if (hit && hit.until > Date.now()) return hit.value;
+  if (placeInflight.has(ip)) return placeInflight.get(ip);
+  const job = (async () => {
+    let value = '', ttl = 600000;
+    try { value = placeText(await lookup(ip)); if (value) ttl = 86400000; } catch { /* shown without a place */ }
+    if (places.size >= 500) places.delete(places.keys().next().value);
+    places.set(ip, { value, until: Date.now() + ttl });
+    return value;
+  })().finally(() => placeInflight.delete(ip));
+  placeInflight.set(ip, job);
+  return job;
+}
+// A slow lookup must not hold up the live view: it shows on the next refresh.
+const placeSoon = (ip, ms = 1500) => {
+  let t; const late = new Promise((r) => { t = setTimeout(r, ms, ''); });
+  return Promise.race([placeOf(ip), late]).finally(() => clearTimeout(t));
+};
 
 // Everything the Live Streaming detail sheet shows. Tautulli reports the
 // SOURCE file (video_*, audio_*) and what actually goes over the wire
@@ -128,6 +169,8 @@ export async function activity() {
 const num = (v) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
 const up = (v) => (v == null ? '' : String(v)).toUpperCase();
 const yes = (v) => v === 1 || v === '1' || v === true;
+const sessionIp = (s) => (isPublicIp(s.ip_address) ? s.ip_address : s.location === 'lan' ? '' : s.ip_address_public);
+const withPlace = (detail, place) => { detail.player.place = place || ''; return detail; };
 const listOf = (v) => (Array.isArray(v) ? v : (v ? String(v).split(/;\s*|,\s*/) : [])).filter(Boolean);
 export function sessionDetail(s) {
   const fps = (v) => (v ? String(v).replace(/p$/i, '') : '');
@@ -234,6 +277,8 @@ export function historyRow(r) {
   };
 }
 
+// The saved play record has no address, the history row does.
+const rowIps = new Map(); // row id -> public ip
 export async function historyQuery({ days = 30, userId, ratingKey, showKey, media, decision, start = 0, length = 50 } = {}) {
   const params = { order_column: 'date', order_dir: 'desc', start: Math.max(0, Number(start) || 0), length: Math.min(1000, Math.max(1, Number(length) || 50)) };
   if (days) params.after = ymd(Number(days));
@@ -243,7 +288,9 @@ export async function historyQuery({ days = 30, userId, ratingKey, showKey, medi
   if (media === 'movie' || media === 'episode') params.media_type = media;
   if (DECISIONS.has(decision)) params.transcode_decision = decision;
   const data = await cmd('get_history', params);
-  return { total: num(data?.recordsFiltered), rows: (data?.data || []).map(historyRow) };
+  const rows = (data?.data || []).map(historyRow);
+  for (const r of rows) if (isPublicIp(r.ip)) { if (rowIps.size >= 5000) rowIps.delete(rowIps.keys().next().value); rowIps.set(String(r.rowId), r.ip); }
+  return { total: num(data?.recordsFiltered), rows };
 }
 
 // Roll a window of plays up into the numbers the drill-down sheets show.
@@ -280,7 +327,7 @@ export async function playDetail(rowId) {
   if (!/^\d+$/.test(String(rowId))) throw new Error('bad row id');
   const s = await cmd('get_stream_data', { row_id: rowId });
   if (!s || typeof s !== 'object') throw new Error('no stream data for this play');
-  return sessionDetail(s);
+  return withPlace(sessionDetail(s), await placeSoon(rowIps.get(String(rowId)), 4000));
 }
 
 export async function userList() {

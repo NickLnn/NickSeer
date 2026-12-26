@@ -130,7 +130,13 @@ router.get('/streaming', async (req, res) => {
 });
 
 // batch IMDb ratings (TMDB id → imdb_id → OMDb)
-async function imdbIdFor(media, id) { return cached(`imdbid:${media}:${id}`, 30 * TTL_DAY, async () => { try { const ext = await tmdb.externalIds(media, id); return ext?.imdb_id || null; } catch { return null; } }, false); }
+// "No IMDb id" is kept for 6 hours, not 30 days, and a failed lookup not at all:
+// one bad moment, or a title TMDB had not linked yet, hid the rating for a month.
+async function imdbIdFor(media, id) {
+  try {
+    return await cached(`imdbid:v2:${media}:${id}`, (v) => (v ? 30 * TTL_DAY : TTL_DAY / 4), async () => (await tmdb.externalIds(media, id))?.imdb_id || null);
+  } catch { return null; }
+}
   router.post('/imdb-ratings', async (req, res) => {
     const items = (req.body && req.body.items) || [];
     const out = {};
@@ -349,6 +355,19 @@ router.get('/boxoffice', async (req, res) => {
   try { if (source === 'bom') { const data = await cached(`boxoffice:bom:${areaKey}:${mondayKey()}`, 7 * TTL_DAY, async () => { const bo = await boxoffice.topWeekend(); return { source: bo.source, region: bo.region, weekOf: bo.weekLabel || mondayKey(), note: 'Real weekend grosses (Box Office Mojo) · worldwide totals from TMDB.', items: bo.items.map((it) => ({ rank: it.rank, id: it.id, media: 'movie', title: it.title, year: it.year, overview: it.overview, poster: it.poster, backdrop: it.backdrop, rating: it.rating, weekend: it.weekendGrossText, total: it.worldwideTotalText || it.domesticTotalText, totalKind: it.worldwideTotalText ? 'worldwide' : 'domestic', weeks: it.weeks })) }; }, isForce(req)); if (data.items && data.items.length) return res.json(data); } } catch (e) { console.warn('[boxoffice] BOM failed, proxy:', e.message); }
   try { const data = await cached(`boxoffice:proxy:${mondayKey()}`, 7 * TTL_DAY, async () => { const t = await tmdb.inCinemasTop(10); const items = await withWorldwide(t.items.map((c, i) => ({ rank: i + 1, ...mini(c) }))); return { source: 'tmdb-proxy', weekOf: mondayKey(), note: 'In cinemas now · ranked by gross · worldwide totals from TMDB.', items }; }, isForce(req)); res.json(data); } catch (e) { res.status(200).json({ error: e.message, items: [] }); }
 });
+// Top 20 of all time (worldwide), with what is in the library or asked for.
+// Only the chart and TMDB data are cached; the status is worked out each time.
+router.get('/boxoffice/alltime', async (req, res) => {
+  try {
+    const [top, map, monitored] = await Promise.all([boxoffice.allTimeTop(), libMap(), arr.monitoredSet('radarr').catch(() => new Set())]);
+    const pending = new Set((load().requests || []).filter((r) => r.status === 'pending' && r.media !== 'tv').map((r) => String(r.tmdbId)));
+    const films = top.films.map((f) => {
+      const inLibrary = !!(f.id && plex.isMediaInLibrary(map, { id: f.id, media: 'movie', title: f.title, originalTitle: f.originalTitle, year: f.year, imdbId: f.imdbId }));
+      return { ...f, inLibrary, isRequested: !inLibrary && !!f.id && (monitored.has(String(f.id)) || pending.has(String(f.id))) };
+    });
+    res.json({ ...top, films });
+  } catch (e) { res.status(200).json({ error: e.message, films: [] }); }
+});
 router.get('/anticipated', async (req, res) => { const media = req.query.media === 'tv' ? 'tv' : 'movie'; try { const data = await cached(`anticipated:v2:${media}`, TTL_DAY, async () => { const rows = []; if (media === 'movie') { const cinema = await tmdb.comingSoonCinema('movie', 24).catch(() => ({ items: [] })); if (cinema.items.length) rows.push({ title: '🎬 In Cinemas Soon', kind: 'movie', items: cinema.items.map(mini) }); } else { const up = await tmdb.comingSoonCinema('tv', 24).catch(() => ({ items: [] })); if (up.items.length) rows.push({ title: '📺 Premiering Soon', kind: 'tv', items: up.items.map(mini) }); } const settled = await Promise.allSettled(tmdb.STREAMING.map((s) => tmdb.comingSoonProvider(s.key, media, 20))); settled.forEach((r, i) => { if (r.status === 'fulfilled' && r.value.items.length) rows.push({ title: `Coming to ${r.value.provider}`, kind: media, brand: tmdb.STREAMING[i].key, items: r.value.items.map(mini) }); }); if (!rows.length) return { error: 'Nothing upcoming found for your region yet.', rows: [] }; return { rows }; }, isForce(req)); res.json(data); } catch (e) { res.status(200).json({ error: e.message, rows: [] }); } });
 
 router.get('/person/:id', async (req, res) => {
@@ -563,6 +582,8 @@ router.get('/:media/:id', async (req, res) => {
       ? await arr.webUrl(kind, { tmdbId: d.id, tvdbId: d.external_ids?.tvdb_id })
       : null;
 
+    const revenueRank = media === 'movie' ? await boxoffice.allTimeRank(imdbId, d.revenue) : null;
+
     res.json({
       id: d.id,
       media,
@@ -591,6 +612,7 @@ router.get('/:media/:id', async (req, res) => {
       status: d.status || null,
       releaseDate: d.release_date || d.first_air_date || null,
       revenue: d.revenue != null ? d.revenue : null,
+      revenueRank,
       budget: d.budget != null ? d.budget : null,
       originalLanguage: d.original_language || null,
       spokenLanguages: (d.spoken_languages || []).map((l) => ({ iso_639_1: l.iso_639_1, name: l.name, english_name: l.english_name })),

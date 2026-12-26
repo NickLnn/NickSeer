@@ -28,8 +28,9 @@ export function normalizeSeasons(input) {
 // What the request window shows per season (UI/UX audit: every row used to say
 // "Not Requested" and start ticked). One state per season, strongest first:
 //
-//   available   every episode is there (Sonarr files, or Plex episode count)
-//   partial     some episodes are there
+//   available   every episode of the season is there (Sonarr files, or Plex)
+//   partial     some are there, including a season still airing of which
+//               every episode so far is there
 //   requested   Sonarr is monitoring it (no files yet)
 //   pending     waiting in NickSeer's approval queue
 //   missing     nothing yet — the only kind that starts ticked
@@ -47,6 +48,7 @@ export function seasonStates({ numbers = [], tmdbCounts = {}, sonarr = null, ple
   const pendAll = pending.some((p) => !p.length);
   const pendSet = new Set(pending.flat());
   const out = {};
+  const last = Math.max(0, ...numbers);
   for (const n of numbers) {
     const ss = bySonarr.get(n);
     const st = ss?.statistics || {};
@@ -54,18 +56,25 @@ export function seasonStates({ numbers = [], tmdbCounts = {}, sonarr = null, ple
     const files = Number(st.episodeFileCount) || 0;
     // Sonarr counts only monitored episodes in episodeCount; for a season it is
     // not monitoring, compare against every episode it knows.
+    // episodeCount also leaves out episodes that have not aired: a weekly show
+    // with 2 of 8 out has episodeCount 2. `total` is the whole season, and while
+    // the show runs, TMDB may know of more of the newest season than Sonarr.
     const sonarrOf = monitored ? (Number(st.episodeCount) || 0) : (Number(st.totalEpisodeCount) || 0);
     const plexHave = plexCounts ? (Number(plexCounts[n]) || 0) : 0;
     const tmdbOf = Number(tmdbCounts[n]) || 0;
-    const sonarrDone = sonarrOf > 0 && files >= sonarrOf;
+    const running = n === last && !!sonarr?.status && sonarr.status !== 'ended';
+    const total = Math.max(sonarrOf, Number(st.totalEpisodeCount) || 0, running ? tmdbOf : 0);
+    const sonarrDone = sonarrOf > 0 && files >= total;
     const plexDone = plexHave > 0 && tmdbOf > 0 && plexHave >= tmdbOf;
     const have = Math.max(files, plexHave);
-    const of = Math.max(sonarrOf, tmdbOf);
+    let of = Math.max(total, tmdbOf);
     let state;
     if (sonarrDone || plexDone) state = 'available';
     else if (monitored) state = have > 0 ? 'partial' : 'requested';
     else if (pendAll || pendSet.has(n)) state = 'pending';
     else state = have > 0 ? 'partial' : 'missing';
+    // Sonarr and TMDB may number a finished season differently; complete is complete.
+    if (state === 'available') of = have;
     const requestable = state === 'missing' || (state === 'partial' && !monitored);
     out[n] = { state, requestable, have, of, monitored };
   }

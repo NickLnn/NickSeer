@@ -34,6 +34,7 @@ function injectStyles() {
   .stat-total{grid-column:1 / -1;background:linear-gradient(135deg,rgba(109,94,240,.18),rgba(229,9,20,.14));border-color:rgba(109,94,240,.35);}
   .stat-total b{font-size:30px;} .stat-total span{font-size:12px;}
   .stat-ai{background:linear-gradient(135deg,rgba(109,94,240,.16),rgba(53,208,127,.12));border-color:rgba(109,94,240,.3);}
+  .stat-note{margin-top:8px;font-size:12px;color:#9aa0ad;}
   .stat-foot{display:flex;justify-content:space-between;font-size:12px;color:#9aa0ad;margin-top:10px;align-items:center;}
   .stat-reset{background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.14);color:#eaeaf0;border-radius:8px;padding:5px 10px;font-weight:700;font-size:11.5px;cursor:pointer;}`;
   const st = document.createElement('style'); st.id = 'stats-styles'; st.textContent = css; document.head.appendChild(st);
@@ -42,19 +43,19 @@ function fmtAgo(ts) { if (!ts) return 'never'; const s = Math.floor((Date.now() 
 function fmtSince(ts) { const s = Math.floor((Date.now() - ts) / 1000); if (s < 3600) return Math.floor(s / 60) + 'm'; if (s < 86400) return Math.floor(s / 3600) + 'h'; return Math.floor(s / 86400) + 'd'; }
 function cardHtml(s) {
   return `<div class="stats-grid2">
-    <div class="stat-box stat-total"><b>${s.total.toLocaleString()}</b><span>Total local UI queries (served from fast in-memory cache)</span></div>
-    <div class="stat-box stat-ai"><b>${s.ai.toLocaleString()}</b><span>🤖 AI suggestion queries</span></div>
-    <div class="stat-box"><b>${s.browse.toLocaleString()}</b><span>🗂️ Browse views (24h cached)</span></div>
-    <div class="stat-box"><b>${s.details.toLocaleString()}</b><span>🎬 Detail opens</span></div>
-    <div class="stat-box"><b>${s.searches.toLocaleString()}</b><span>🔍 Searches</span></div>
-    <div class="stat-box"><b>${s.people.toLocaleString()}</b><span>🧑 Actor pages</span></div>
-    <div class="stat-box"><b>${s.requests.toLocaleString()}</b><span>＋ Media requests</span></div>
-    <div class="stat-box"><b>${s.health.toLocaleString()}</b><span>🩺 Health polls</span></div>
+    <div class="stat-box stat-total"><b>${s.total.toLocaleString()}</b><span>Total requests made by the app on this device</span></div>
+    <div class="stat-box stat-ai"><b>${s.ai.toLocaleString()}</b><span>AI suggestion queries</span></div>
+    <div class="stat-box"><b>${s.browse.toLocaleString()}</b><span>Browse views (24h cached)</span></div>
+    <div class="stat-box"><b>${s.details.toLocaleString()}</b><span>Detail opens</span></div>
+    <div class="stat-box"><b>${s.searches.toLocaleString()}</b><span>Searches</span></div>
+    <div class="stat-box"><b>${s.people.toLocaleString()}</b><span>Actor pages</span></div>
+    <div class="stat-box"><b>${s.requests.toLocaleString()}</b><span>Media requests</span></div>
+    <div class="stat-box"><b>${s.health.toLocaleString()}</b><span>Health polls</span></div>
   </div>
-  <div style="margin-top:8px;font-size:11px;color:#70c4f4;background:rgba(46,155,214,0.1);padding:6px 10px;border-radius:8px;border:1px solid rgba(46,155,214,0.2);">
-    ⚡ <b>TMDB Safety:</b> All media rows are cached in RAM on your NAS for 24 hours. Your actual outgoing TMDB API calls are very low (&lt;1%) and well within limits.
+  <div class="stat-note">
+    Lists are kept in memory for 24 hours, so very few of these reach TMDB.
   </div>
-  <div class="stat-foot"><span>Up ${fmtSince(s.since)} · last ${fmtAgo(s.last)}</span><button class="stat-reset" id="statReset">Reset Counter</button></div>`;
+  <div class="stat-foot"><span>Counting for ${fmtSince(s.since)} · last ${fmtAgo(s.last)}</span><button class="stat-reset" id="statReset">Reset counter</button></div>`;
 }
 let cardBody = null;
 function refresh() { if (cardBody) { cardBody.innerHTML = cardHtml(read()); const b = document.getElementById('statReset'); if (b) b.onclick = () => { write({ ...DEFAULT, since: Date.now() }); refresh(); }; } }

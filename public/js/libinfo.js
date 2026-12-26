@@ -220,7 +220,7 @@ function itemHTML(d, back) {
   const title = ep ? `${d.show || ctx.title || ''} · S${String(d.season).padStart(2, '0')}E${String(d.episode).padStart(2, '0')}` : (d.title || ctx.title);
   const sub = [ep ? d.title : (d.year || ctx.year), d.section ? `${d.section} library` : '', d.addedAt ? `Added ${fmtDate(d.addedAt)}` : '', d.viewCount ? `Watched ${d.viewCount}×` : 'Not watched yet', d.lastViewedAt ? `last ${fmtDate(d.lastViewedAt)}` : ''];
   const vers = d.versions || [];
-  const verBar = vers.length > 1 ? box('🗂️', 'Versions', `<div class="li-vers">${vers.map((v, i) => `<button data-li-ver="${i}" class="${i === 0 ? 'on' : ''}">${escHTML([v.edition, fmtRes(v.resolution), v.videoCodec, v.video?.[0]?.dynamicRange !== 'SDR' ? v.video?.[0]?.dynamicRange : '', fmtSize(v.size)].filter(Boolean).join(' · '))}</button>`).join('')}</div>`, `${vers.length} files`) : '';
+  const verBar = vers.length > 1 ? box('', 'Versions', `<div class="li-vers">${vers.map((v, i) => `<button data-li-ver="${i}" class="${i === 0 ? 'on' : ''}">${escHTML([v.edition, fmtRes(v.resolution), v.videoCodec, v.video?.[0]?.dynamicRange !== 'SDR' ? v.video?.[0]?.dynamicRange : '', fmtSize(v.size)].filter(Boolean).join(' · '))}</button>`).join('')}</div>`, `${vers.length} files`) : '';
   return `${hero(d, back, vers.length > 1 ? `In library · ${vers.length} versions` : 'In library', title, sub)}
     <div class="li-body">${verBar}<div class="li-ver-slot" style="display:contents">${vers.length ? versionHTML(vers[0]) : '<div class="li-empty">Plex reports no media files for this title.</div>'}</div></div>`;
 }
@@ -241,20 +241,20 @@ function versionHTML(v) {
     ${tile(String(subs.length), subs.length === 1 ? 'Subtitle' : 'Subtitles')}
     ${tile(fmtDur(v.duration), 'Runtime')}
   </div>`;
-  const files = (v.parts || []).map((p) => `<div class="li-file">📄 ${escHTML(p.file || 'unknown file')}</div>`).join('');
-  const fileBox = box('📁', 'File', `${files}${kv([['Container', v.container], ['Size', fmtSize(v.size)], ['Overall bitrate', fmtRate(v.bitrate)], ['Remote Direct Play needs', v.bitrate ? `≈ ${needMbps(v.bitrate)} Mbps · ${fmtPlan(planFor(needMbps(v.bitrate)))} plan or faster` : ''], ['Parts', (v.parts || []).length > 1 ? String(v.parts.length) : ''], ['Edition', v.edition], ['Optimized for streaming', (v.parts || []).some((p) => p.optimized) ? 'Yes' : '']])}`);
-  const videoBox = box('🎞️', 'Video', (v.video || []).length ? (v.video || []).map((s) => kv([
+  const files = (v.parts || []).map((p) => `<div class="li-file">${escHTML(p.file || 'unknown file')}</div>`).join('');
+  const fileBox = box('', 'File', `${files}${kv([['Container', v.container], ['Size', fmtSize(v.size)], ['Overall bitrate', fmtRate(v.bitrate)], ['Remote Direct Play needs', v.bitrate ? `≈ ${needMbps(v.bitrate)} Mbps · ${fmtPlan(planFor(needMbps(v.bitrate)))} plan or faster` : ''], ['Parts', (v.parts || []).length > 1 ? String(v.parts.length) : ''], ['Edition', v.edition], ['Optimized for streaming', (v.parts || []).some((p) => p.optimized) ? 'Yes' : '']])}`);
+  const videoBox = box('', 'Video', (v.video || []).length ? (v.video || []).map((s) => kv([
     ['Codec', [s.codec, s.profile ? `(${s.profile})` : ''].filter(Boolean).join(' ')], ['Frame size', s.width ? `${s.width}×${s.height}` : ''],
     ['Dynamic range', s.dynamicRange + (s.doviProfile ? ` · profile ${s.doviProfile}` : '')], ['Bit depth', s.bitDepth ? `${s.bitDepth}-bit` : ''],
     ['Frame rate', s.fps ? `${s.fps} fps` : v.fps ? String(v.fps).toUpperCase() : ''], ['Bitrate', fmtRate(s.bitrate)], ['Aspect ratio', v.aspect ? `${v.aspect}:1` : ''],
     ['Chroma', s.chroma], ['Colour primaries', s.primaries], ['Scan', s.scan]
   ])).join('<hr style="border:0;border-top:1px solid rgba(255,255,255,.06);margin:12px 0">') : '<div class="li-empty">No video track reported.</div>');
-  const audioBox = box('🔊', 'Audio tracks', (v.audio || []).length ? `<table class="li-tbl"><tr><th>Language</th><th>Format</th><th class="hide-m">Bitrate</th><th></th></tr>${(v.audio || []).map((a) => `<tr><td>${escHTML(a.language || 'Unknown')}${a.label ? `<div class="li-empty" style="font-size:11.5px">${escHTML(a.label)}</div>` : ''}</td><td>${escHTML([a.codec, a.profile && !/lc/i.test(a.profile) ? a.profile.toUpperCase() : '', fmtCh(a.channels, a.layout)].filter(Boolean).join(' '))}</td><td class="dim hide-m">${escHTML(fmtRate(a.bitrate))}</td><td>${a.default ? '<span class="li-tag def">Default</span>' : ''}</td></tr>`).join('')}</table>` : '<div class="li-empty">No audio tracks reported.</div>', `${(v.audio || []).length} track${(v.audio || []).length === 1 ? '' : 's'}`);
+  const audioBox = box('', 'Audio tracks', (v.audio || []).length ? `<table class="li-tbl"><tr><th>Language</th><th>Format</th><th class="hide-m">Bitrate</th><th></th></tr>${(v.audio || []).map((a) => `<tr><td>${escHTML(a.language || 'Unknown')}${a.label ? `<div class="li-empty" style="font-size:11.5px">${escHTML(a.label)}</div>` : ''}</td><td>${escHTML([a.codec, a.profile && !/lc/i.test(a.profile) ? a.profile.toUpperCase() : '', fmtCh(a.channels, a.layout)].filter(Boolean).join(' '))}</td><td class="dim hide-m">${escHTML(fmtRate(a.bitrate))}</td><td>${a.default ? '<span class="li-tag def">Default</span>' : ''}</td></tr>`).join('')}</table>` : '<div class="li-empty">No audio tracks reported.</div>', `${(v.audio || []).length} track${(v.audio || []).length === 1 ? '' : 's'}`);
   return `${tiles}${subsHTML(subs)}<div class="li-grid">${videoBox}${audioBox}</div>${fileBox}${notesHTML(v)}`;
 }
 
 function subsHTML(subs) {
-  if (!subs.length) return box('💬', 'Subtitles', '<div class="li-empty">No subtitles in this file or next to it. Plex can still search for some (Subtitles → Search in the Plex player).</div>', '0');
+  if (!subs.length) return box('', 'Subtitles', '<div class="li-empty">No subtitles in this file or next to it. Plex can still search for some (Subtitles → Search in the Plex player).</div>', '0');
   const byLang = new Map();
   subs.forEach((s) => byLang.set(s.language, (byLang.get(s.language) || 0) + 1));
   const langs = `<div class="li-langs">${[...byLang].map(([l, n]) => `<span class="li-lang">${escHTML(l)}${n > 1 ? `<b>×${n}</b>` : ''}</span>`).join('')}</div>`;
@@ -268,7 +268,7 @@ function subsHTML(subs) {
     ].join('');
     return `<tr><td>${escHTML(s.language)}${s.label ? `<div class="li-empty" style="font-size:11.5px">${escHTML(s.label)}</div>` : ''}</td><td>${escHTML(subFmt(s.codec))}</td><td><div class="li-tags">${tags}</div></td></tr>`;
   }).join('');
-  return box('💬', 'Subtitles', `${langs}<table class="li-tbl"><tr><th>Language</th><th>Format</th><th>Type</th></tr>${rows}</table>`, `${subs.length} track${subs.length === 1 ? '' : 's'} · ${byLang.size} language${byLang.size === 1 ? '' : 's'}`);
+  return box('', 'Subtitles', `${langs}<table class="li-tbl"><tr><th>Language</th><th>Format</th><th>Type</th></tr>${rows}</table>`, `${subs.length} track${subs.length === 1 ? '' : 's'} · ${byLang.size} language${byLang.size === 1 ? '' : 's'}`);
 }
 
 // What this file means for playback on typical players.
@@ -278,20 +278,20 @@ function notesHTML(v) {
   const vid = v.video?.[0] || {};
   const imgSubs = (v.subtitles || []).filter((s) => s.image);
   const textSubs = (v.subtitles || []).filter((s) => !s.image);
-  if (imgSubs.length) add('#f5c518', '💬', `<b>${imgSubs.length} image subtitle track${imgSubs.length === 1 ? '' : 's'}</b> (${escHTML([...new Set(imgSubs.map((s) => subFmt(s.codec)))].join(', '))}). Turning ${imgSubs.length === 1 ? 'it' : 'one'} on often forces a video transcode on TVs and phones${textSubs.length ? ` — the ${textSubs.length} text track${textSubs.length === 1 ? '' : 's'} won't` : ''}.`);
-  if (/TRUEHD|DTS/.test((v.audio || []).map((a) => a.codec).join(' '))) add('#8b7dff', '🔊', 'Has <b>TrueHD/DTS</b> audio. Many TV apps can\'t play it and Plex converts the audio (cheap, video untouched). Use a receiver or passthrough for the original.');
-  if (/HEVC|AV1/.test(v.videoCodec) && fmtRes(v.resolution) === '4K') add('#6aa8ff', '🎞️', `<b>${escHTML(v.videoCodec)} 4K</b> — Direct Plays on modern 4K TVs; older devices and browsers will transcode it.`);
-  if (/dolby vision/i.test(vid.dynamicRange || '') && !/hdr10/i.test(vid.dynamicRange)) add('#f5c518', '🌈', '<b>Dolby Vision without an HDR10 layer</b> — non-DV screens will show wrong colours or need tone mapping.');
-  if (!out.length) add('#35d07f', '✅', 'Standard formats — this file should Direct Play on almost every device.');
+  if (imgSubs.length) add('#f5c518', '', `<b>${imgSubs.length} image subtitle track${imgSubs.length === 1 ? '' : 's'}</b> (${escHTML([...new Set(imgSubs.map((s) => subFmt(s.codec)))].join(', '))}). Turning ${imgSubs.length === 1 ? 'it' : 'one'} on often forces a video transcode on TVs and phones${textSubs.length ? ` — the ${textSubs.length} text track${textSubs.length === 1 ? '' : 's'} won't` : ''}.`);
+  if (/TRUEHD|DTS/.test((v.audio || []).map((a) => a.codec).join(' '))) add('#8b7dff', '', 'Has <b>TrueHD/DTS</b> audio. Many TV apps can\'t play it and Plex converts the audio (cheap, video untouched). Use a receiver or passthrough for the original.');
+  if (/HEVC|AV1/.test(v.videoCodec) && fmtRes(v.resolution) === '4K') add('#6aa8ff', '', `<b>${escHTML(v.videoCodec)} 4K</b> — Direct Plays on modern 4K TVs; older devices and browsers will transcode it.`);
+  if (/dolby vision/i.test(vid.dynamicRange || '') && !/hdr10/i.test(vid.dynamicRange)) add('#f5c518', '', '<b>Dolby Vision without an HDR10 layer</b> — non-DV screens will show wrong colours or need tone mapping.');
+  if (!out.length) add('#35d07f', '', 'Standard formats — this file should Direct Play on almost every device.');
   // Always last: the connection a remote viewer needs to Direct Play this file.
   if (v.bitrate) {
     const need = needMbps(v.bitrate);
     const plan = fmtPlan(planFor(need));
     const below = PLAN_TIERS.filter((t) => t * 0.8 < need).pop();
-    if (v.bitrate > 40000) add('#ff6b6b', '📶', `<b>High bitrate (${escHTML(fmtRate(v.bitrate))})</b> — needs about <b>${need} Mbps</b>. A viewer on a <b>${plan}</b> internet plan or faster can watch it untouched${below ? `; on a ${fmtPlan(below)} plan or slower Plex will transcode it` : ''}. Your server's <b>upload</b> must also be at least ${need} Mbps.`);
-    else add('#6aa8ff', '📶', `<b>Remote playback:</b> needs about <b>${need} Mbps</b> (${escHTML(fmtRate(v.bitrate))} average) — any <b>${plan}</b> internet plan or faster plays it untouched. Your server's <b>upload</b> must be at least ${need} Mbps.`);
+    if (v.bitrate > 40000) add('#ff6b6b', '', `<b>High bitrate (${escHTML(fmtRate(v.bitrate))})</b> — needs about <b>${need} Mbps</b>. A viewer on a <b>${plan}</b> internet plan or faster can watch it untouched${below ? `; on a ${fmtPlan(below)} plan or slower Plex will transcode it` : ''}. Your server's <b>upload</b> must also be at least ${need} Mbps.`);
+    else add('#6aa8ff', '', `<b>Remote playback:</b> needs about <b>${need} Mbps</b> (${escHTML(fmtRate(v.bitrate))} average) — any <b>${plan}</b> internet plan or faster plays it untouched. Your server's <b>upload</b> must be at least ${need} Mbps.`);
   }
-  return box('🧠', 'Playback notes', `<div class="li-notes">${out.join('')}</div>`);
+  return box('', 'Playback notes', `<div class="li-notes">${out.join('')}</div>`);
 }
 
 // ---------- series ----------
@@ -305,7 +305,7 @@ function showHTML(d, back) {
     ${tile(`${d.watchedEpisodes || 0}/${d.episodes}`, 'Watched')}
     ${tile(fmtSize(t.size), 'Total size', true)}
   </div>`;
-  const quality = box('📊', 'Quality across episodes', kv([['Average per episode', d.episodes ? fmtSize(t.size / d.episodes) : ''], ['Resolution', chips(t.resolutions)], ['Video codec', chips(t.videoCodecs)], ['Audio codec', chips(t.audioCodecs)]]));
+  const quality = box('', 'Quality across episodes', kv([['Average per episode', d.episodes ? fmtSize(t.size / d.episodes) : ''], ['Resolution', chips(t.resolutions)], ['Video codec', chips(t.videoCodecs)], ['Audio codec', chips(t.audioCodecs)]]));
   const seasons = (d.seasons || []).map((s) => `<details class="li-season"><summary>${escHTML(s.title)}<span class="ct">${s.episodes.length} ep · ${fmtSize(s.size)}</span></summary>
     ${s.episodes.map((e) => `<div class="li-ep" role="button" tabindex="0" data-li-ep="${escHTML(e.ratingKey)}">
       <span class="no">E${String(e.episode).padStart(2, '0')}</span>
@@ -314,6 +314,6 @@ function showHTML(d, back) {
     </div>`).join('')}</details>`).join('');
   return `${hero(d, back, 'In library', d.title || ctx.title, sub)}
     <div class="li-body">${tiles}${quality}
-      ${box('📺', 'Episodes', seasons || '<div class="li-empty">No episodes found.</div>', 'Tap an episode for its tracks & subtitles')}
+      ${box('', 'Episodes', seasons || '<div class="li-empty">No episodes found.</div>', 'Tap an episode for its tracks & subtitles')}
     </div>`;
 }

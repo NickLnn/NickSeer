@@ -1,4 +1,5 @@
 import { escHTML } from './util.js';
+import { LOGOS } from './settings.js';
 // info.js — "Info" view with Live Host & Hardware Telemetry Sub-Tab + Services Health Sub-Tab.
 // Sub-Tab 1 (Default): 🖥️ Host & Hardware (Device Name, CPU Temp, CPU Usage, RAM, Disks, OS, Live 3s refresh).
 // Sub-Tab 2: 🏥 Services & Health (System Health, Plex Library, App Activity, Radarr, Sonarr queues).
@@ -36,11 +37,15 @@ function injectHealthStyles() {
   const st = document.createElement('style'); st.id = 'info-health-styles'; st.textContent = css; document.head.appendChild(st);
 }
 
+const newLook = () => document.documentElement.classList.contains('ns-look');
+const logoFor = (name) => { const n = String(name || '').toLowerCase(); const k = Object.keys(LOGOS).find((x) => n.startsWith(x)) || (/^(ollama|openai|gemini|llm)|\bai\b/.test(n) ? 'ai' : ''); return k ? LOGOS[k] : n === 'nickseer' ? '<span class="brand-mark"></span>' : ''; };
+
 function healthRows(checks) {
+  if (newLook()) return checks.map((c) => `<div class="hc-row ${c.state === 'bad' ? 'bad' : ''}"><span class="hc-ico">${logoFor(c.name)}</span><span class="hc-name">${escHTML(c.name)}</span><span class="hc-detail" title="${escHTML(c.detail || '')}">${escHTML(c.detail || '')}</span><span class="hc-state ${c.state === 'ok' ? '' : c.state === 'bad' ? 'bad' : 'off'}" role="img" aria-label="${c.state === 'ok' ? 'Working' : c.state === 'bad' ? 'Problem' : 'Not set up'}"></span></div>`).join('');
   return checks.map((c) => {
     const cls = c.state === 'ok' ? 'hc-ok' : c.state === 'bad' ? 'hc-bad' : 'hc-off';
     const ico = c.state === 'ok' ? '✓' : c.state === 'bad' ? '✕' : '—';
-    return `<div class="hc-row"><span class="hc-ico ${cls}">${ico}</span><span class="hc-name">${c.name}</span><span class="hc-detail">${c.detail || ''}</span></div>`;
+    return `<div class="hc-row"><span class="hc-ico ${cls}">${ico}</span><span class="hc-name">${escHTML(c.name)}</span><span class="hc-detail">${escHTML(c.detail || '')}</span></div>`;
   }).join('');
 }
 
@@ -54,9 +59,10 @@ async function renderHealthCard(grid) {
     const body = card.querySelector('#hcBody'); const sum = card.querySelector('#hcSum');
     if (d.error) { body.innerHTML = `<div class="row-sub">${escHTML(d.error)}</div>`; return; }
     body.innerHTML = healthRows(d.checks || []);
-    if (d.summary) sum.innerHTML = `<span class="hc-pill ok">${d.summary.ok} ✓</span>${d.summary.bad ? `<span class="hc-pill bad">${d.summary.bad} ✕</span>` : ''}${d.summary.off ? `<span class="hc-pill off">${d.summary.off} off</span>` : ''}`;
-    const btn = document.createElement('button'); btn.className = 'hc-refresh'; btn.setAttribute('data-nav', ''); btn.textContent = '⟳ Re-check services';
-    btn.onclick = async () => { btn.textContent = 'Checking…'; btn.disabled = true; await load(); btn.textContent = '⟳ Re-check services'; btn.disabled = false; };
+    if (d.summary && newLook()) sum.innerHTML = `<span class="hc-pill">${d.summary.ok} working</span>${d.summary.bad ? `<span class="hc-pill bad">${d.summary.bad} with a problem</span>` : ''}`;
+    else if (d.summary) sum.innerHTML = `<span class="hc-pill ok">${d.summary.ok} ✓</span>${d.summary.bad ? `<span class="hc-pill bad">${d.summary.bad} ✕</span>` : ''}${d.summary.off ? `<span class="hc-pill off">${d.summary.off} off</span>` : ''}`;
+    const btn = document.createElement('button'); btn.className = 'hc-refresh'; btn.setAttribute('data-nav', ''); btn.textContent = 'Check again';
+    btn.onclick = async () => { btn.textContent = 'Checking…'; btn.disabled = true; await load(); btn.textContent = 'Check again'; btn.disabled = false; };
     body.appendChild(btn);
   };
   await load();
@@ -185,6 +191,36 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeUsage
 // -------------------------------------------------------------
 // Sub-Tab 1: Live Host & Hardware Dashboard
 // -------------------------------------------------------------
+// New look: one row of plain cards that fills the width.
+function hostHTML(d) {
+  const e = (v) => escHTML(String(v ?? ''));
+  const row = (k, v, cls = '') => (v === '' || v == null ? '' : `<div class="ih-r"><span>${k}</span><b class="${cls}">${e(v)}</b></div>`);
+  const lvl = (n, warn, bad) => (n >= bad ? 'bad' : n >= warn ? 'warn' : '');
+  const pct = (n) => Math.max(0, Math.min(100, Number(n) || 0));
+  const bar = (n, cls) => `<div class="ih-bar ${cls}"><i style="width:${pct(n)}%"></i></div>`;
+  const t = Number(d.cpu.temperature) || 0, max = Number(d.cpu.maxTemperature) || t;
+  // Several mounts of one disk (/, /config) are one entry, not one each.
+  const disks = [];
+  for (const k of d.disks || []) {
+    const same = disks.find((x) => x.filesystem === k.filesystem && x.totalText === k.totalText && x.usedText === k.usedText);
+    if (same) same.mounts.push(k.mount); else disks.push({ ...k, mounts: [k.mount] });
+  }
+  const num = (n, unit, side) => `<div class="ih-n"><b>${e(n)}<small>${unit}</small></b><span>${e(side)}</span></div>`;
+  return `
+    <div class="ih-top"><div><h3>${e(d.device.model || d.device.hostname)}</h3><p>${[d.device.osName, `Kernel ${d.device.kernel}`, d.device.uptimeText && `Up ${d.device.uptimeText}`].filter(Boolean).map(e).join(' · ')}</p></div><span class="ih-live"><i></i>Updates every 3 seconds</span></div>
+    <div class="ih-cards">
+      <button type="button" class="ih-c host-usage-open" data-usage-sort="cpu" data-nav><h4>Processor</h4>${num(d.cpu.usagePercent || 0, '%', t ? `${t} °C` : '')}${bar(d.cpu.usagePercent, lvl(d.cpu.usagePercent, 50, 80))}
+        ${row('Model', String(d.cpu.model || '').replace(/\((R|TM)\)/gi, '').replace(/\s+/g, ' ').trim())}${row('Cores', d.cpu.cores)}${row('Load', (d.cpu.loadAvg || []).join(' · '))}${row('Highest temperature', max ? `${max} °C` : '', lvl(max, 75, 90))}${d.cpu.tempSource === 'simulated' ? row('Temperature reading', 'Estimated') : ''}
+        <span class="ih-more">See what's using it</span></button>
+      <button type="button" class="ih-c host-usage-open" data-usage-sort="mem" data-nav><h4>Memory</h4>${num(d.ram.usedPercent || 0, '%', '')}${bar(d.ram.usedPercent, lvl(d.ram.usedPercent, 80, 92))}
+        ${row('In use', d.ram.usedText)}${row('Available', d.ram.availableText)}${row('Installed', d.ram.totalText)}
+        <span class="ih-more">See what's using it</span></button>
+      <div class="ih-c" data-nav tabindex="0"><h4>Storage</h4>${disks.map((k) => `<div class="ih-disk">${num(k.usedPercent || 0, '%', '')}${bar(k.usedPercent, lvl(k.usedPercent, 75, 90))}${row('Free', k.availableText)}${row('Used', `${k.usedText} of ${k.totalText}`)}${row('Location', k.mounts.join(', '))}</div>`).join('') || '<p>No disks found.</p>'}</div>
+      <div class="ih-c" data-nav tabindex="0"><h4>NickSeer</h4><div class="ih-n"><b>${e(d.process.uptimeText)}</b><span>since restart</span></div><div class="ih-bar" style="visibility:hidden"></div>
+        ${row('Memory', d.process.memory.rss)}${row('Heap', `${d.process.memory.heapUsed} of ${d.process.memory.heapTotal}`)}${row('Node.js', d.process.version)}${row('Process ID', d.process.pid)}</div>
+    </div>`;
+}
+
 async function renderHostDashboard(container) {
   container.id = 'hostGrid';
   container.className = 'host-grid';
@@ -193,7 +229,18 @@ async function renderHostDashboard(container) {
   const updateMetrics = async () => {
     const d = await api('/api/health-detail/system?_t=' + Date.now(), { force: true });
     if (d.error || !d.device) {
-      container.innerHTML = `<div class="status-card" style="grid-column:1/-1"><div class="row-sub">⚠️ Could not read host telemetry: ${escHTML(d.error || 'unknown error')}</div></div>`;
+      container.innerHTML = `<div class="status-card" style="grid-column:1/-1"><div class="row-sub">Could not read host telemetry: ${escHTML(d.error || 'unknown error')}</div></div>`;
+      return;
+    }
+
+    container.classList.toggle('ih', newLook());
+    if (newLook()) {
+      // Rebuilt every 3 s: keep the remote / keyboard on the same card.
+      const at = container.contains(document.activeElement) ? [...container.querySelectorAll('.ih-c')].indexOf(document.activeElement) : -1;
+      const ring = at >= 0 && document.activeElement.classList.contains('nav-focus');
+      container.innerHTML = hostHTML(d);
+      const again = at >= 0 && container.querySelectorAll('.ih-c')[at];
+      if (again) { again.focus({ preventScroll: true }); if (ring) again.classList.add('nav-focus'); }
       return;
     }
 
@@ -205,7 +252,7 @@ async function renderHostDashboard(container) {
     const disksHtml = (d.disks || []).map(dk => `
       <div class="host-disk-item">
         <div class="host-disk-head">
-          <span class="host-disk-name">💽 ${dk.mount}</span>
+          <span class="host-disk-name">${dk.mount}</span>
           <span class="host-disk-meta">${dk.availableText} free of ${dk.totalText}</span>
         </div>
         <div class="host-disk-bar">
@@ -245,8 +292,8 @@ async function renderHostDashboard(container) {
             <span class="status-name" style="font-weight:800;font-size:16px">CPU & Thermals</span>
           </div>
           <div class="host-temp-badges">
-            <span class="host-temp-badge live ${tempClass}">🔥 ${tempVal}°C${d.cpu.tempSource === 'simulated' ? ' <small style="opacity:0.6;font-size:0.8em">(est.)</small>' : ''}</span>
-            <span class="host-temp-badge max">⚡ Max: ${d.cpu.maxTemperature || tempVal}°C</span>
+            <span class="host-temp-badge live ${tempClass}">${tempVal}°C${d.cpu.tempSource === 'simulated' ? ' <small style="opacity:0.6;font-size:0.8em">(est.)</small>' : ''}</span>
+            <span class="host-temp-badge max">Max: ${d.cpu.maxTemperature || tempVal}°C</span>
           </div>
         </div>
         <div class="host-metric-body">
@@ -404,8 +451,8 @@ async function render() {
         <div class="info-title-wrap">
           <h2 class="info-title" style="margin:0">Info</h2>
           <div class="seg info-seg" role="tablist">
-            <button class="seg-btn ${currentSubTab === 'host' ? 'on' : ''}" data-subtab="host" data-nav>🖥️ Host & Hardware</button>
-            <button class="seg-btn ${currentSubTab === 'services' ? 'on' : ''}" data-subtab="services" data-nav>🏥 Services & Health</button>
+            <button class="seg-btn ${currentSubTab === 'host' ? 'on' : ''}" data-subtab="host" data-nav>Host & Hardware</button>
+            <button class="seg-btn ${currentSubTab === 'services' ? 'on' : ''}" data-subtab="services" data-nav>Services & Health</button>
           </div>
         </div>
       </div>

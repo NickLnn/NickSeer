@@ -1,4 +1,5 @@
-const LOGOS = {
+import { brandSvg } from './logos.js';
+export const LOGOS = {
   "tmdb": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 512 512\" width=\"24\" height=\"24\"><defs><linearGradient id=\"tmdbg\" x1=\"0\" x2=\"1\" y1=\"0\" y2=\"1\"><stop offset=\"0%\" stop-color=\"#01b4e4\"/><stop offset=\"100%\" stop-color=\"#90cea1\"/></linearGradient></defs><rect width=\"512\" height=\"512\" rx=\"110\" fill=\"#0d253f\"/><rect x=\"64\" y=\"176\" width=\"384\" height=\"160\" rx=\"80\" fill=\"url(#tmdbg)\"/><text x=\"256\" y=\"285\" font-family=\"'Inter',system-ui,sans-serif\" font-weight=\"900\" font-size=\"92\" fill=\"#0d253f\" text-anchor=\"middle\" letter-spacing=\"4\">TMDB</text></svg>",
   "imdb": "<svg viewBox=\"0 0 192 110\" width=\"28\" height=\"16\" xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"192\" height=\"110\" rx=\"22\" fill=\"#F5C518\"/><text x=\"96\" y=\"82\" font-family=\"'Impact','Arial Black',sans-serif\" font-weight=\"900\" font-size=\"76\" fill=\"#000000\" text-anchor=\"middle\" letter-spacing=\"-2\">IMDb</text></svg>",
   "boxoffice": "<svg viewBox=\"0 0 192 192\" width=\"24\" height=\"24\" xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"192\" height=\"192\" rx=\"42\" fill=\"#1B2438\" stroke=\"rgba(245,197,24,0.4)\" stroke-width=\"8\"/><path d=\"M42 142 L76 90 L110 114 L154 54\" fill=\"none\" stroke=\"#F5C518\" stroke-width=\"14\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/><circle cx=\"154\" cy=\"54\" r=\"12\" fill=\"#F5C518\"/></svg>",
@@ -14,10 +15,15 @@ const LOGOS = {
   "telegram": "<svg viewBox=\"0 0 24 24\" width=\"24\" height=\"24\" xmlns=\"http://www.w3.org/2000/svg\"><path d=\"M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm4.64 6.8c-.15 1.58-.8 5.42-1.13 7.19-.14.75-.42 1-.68 1.03-.58.05-1.02-.38-1.58-.75-.88-.58-1.38-.94-2.23-1.5-.99-.65-.35-1.01.22-1.59.15-.15 2.71-2.48 2.76-2.69a.2.2 0 00-.05-.18c-.06-.05-.14-.03-.21-.02-.09.02-1.49.95-4.22 2.79-.4.27-.76.41-1.08.4-.36-.01-1.04-.2-1.55-.37-.63-.2-1.12-.31-1.08-.66.02-.18.27-.36.74-.55 2.92-1.27 4.86-2.11 5.83-2.51 2.78-1.16 3.35-1.36 3.73-1.36.08 0 .27.02.39.12.1.08.13.19.14.27-.01.06.01.24 0 .38z\" fill=\"#fff\"/></svg>",
   "general": "<svg viewBox=\"0 0 192 192\" width=\"24\" height=\"24\" xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"192\" height=\"192\" rx=\"42\" fill=\"#1B2333\"/><path d=\"M96 68 A28 28 0 1 0 96 124 A28 28 0 1 0 96 68 Z M96 32 L104 50 L126 42 L132 64 L154 64 L148 86 L164 96 L148 106 L154 128 L132 128 L126 150 L104 142 L96 160 L88 142 L66 150 L60 128 L38 128 L44 106 L28 96 L44 86 L38 64 L60 64 L66 42 L88 50 Z\" fill=\"#94A3B8\"/></svg>"
 };
+// The brands' own artwork in place of the hand-drawn versions above.
+LOGOS.imdb = brandSvg('imdb', 15);
+LOGOS.tmdb = brandSvg('tmdb', 20);
+LOGOS.radarr = brandSvg('radarr', 24);
 
 // settings.js — State-of-the-Art Split-Pane Settings Hub for NickSeer.
 // Features a modern left sidebar navigation and rich right configuration panel with guides.
 import { toast , escHTML} from './util.js';
+import { loadWatchlist } from './settings-watchlist.js';
 
 const TABS = [
   { group: 'Metadata & Discovery', items: [
@@ -27,6 +33,7 @@ const TABS = [
   ]},
   { group: 'Media & Streaming', items: [
     { id: 'plex', label: 'Plex Server', desc: 'Plex media library ownership & server sync' },
+    { id: 'watchlist', label: 'Watchlist Requests', desc: "Turn your friends' Plex watchlists into requests" },
     { id: 'tautulli', label: 'Tautulli', desc: 'Stream monitoring, user taste history & stats' }
   ]},
   { group: 'Arr & Downloads', items: [
@@ -48,12 +55,12 @@ const TABS = [
 ];
 
 const BOM_AREAS = [
-  { code: '', flag: '🇺🇸', name: 'United States & Canada (Domestic)' },
-  { code: 'GR', flag: '🇬🇷', name: 'Greece' },
-  { code: 'GB', flag: '🇬🇧', name: 'United Kingdom' },
-  { code: 'DE', flag: '🇩🇪', name: 'Germany' },
-  { code: 'FR', flag: '🇫🇷', name: 'France' },
-  { code: 'AU', flag: '🇦🇺', name: 'Australia' }
+  { code: '', flag: '', name: 'United States & Canada (Domestic)' },
+  { code: 'GR', flag: '', name: 'Greece' },
+  { code: 'GB', flag: '', name: 'United Kingdom' },
+  { code: 'DE', flag: '', name: 'Germany' },
+  { code: 'FR', flag: '', name: 'France' },
+  { code: 'AU', flag: '', name: 'Australia' }
 ];
 
 let current = null;
@@ -139,10 +146,10 @@ function render(firstRun) {
       </div>
 
       <div class="settings-hub-foot">
-        <div class="set-foot-hint">📁 Config stored in <code>/config/settings.json</code></div>
+        <div class="set-foot-hint">Config stored in <code>/config/settings.json</code></div>
         <div class="set-foot-actions">
           ${firstRun && !isLast ? nextBtn : (firstRun ? '' : '<button type="button" class="btn btn-ghost" id="settingsCancel">Close</button>')}
-          ${(!firstRun || isLast) ? `<button type="button" class="btn btn-gold" id="settingsSave" style="background:linear-gradient(135deg,#e5a00d,#f5c518);color:#1a1500;font-weight:900;padding:10px 22px;border-radius:10px;">${firstRun ? '\u2728 Finish & Start' : '\uD83D\uDCBE Save Changes'}</button>` : ''}
+          ${(!firstRun || isLast) ? `<button type="button" class="btn btn-gold" id="settingsSave" style="background:linear-gradient(135deg,#e5a00d,#f5c518);color:#1a1500;font-weight:900;padding:10px 22px;border-radius:10px;">${firstRun ? 'Finish & Start' : 'Save Changes'}</button>` : ''}
         </div>
       </div>
     </div>
@@ -163,7 +170,11 @@ function render(firstRun) {
   el.querySelector('#settingsSkipStep')?.addEventListener('click', () => { activeTab = flatTabs[curIdx + 1].id; render(firstRun); });
   el.querySelector('#settingsNextStep')?.addEventListener('click', () => { collect(); activeTab = flatTabs[curIdx + 1].id; render(firstRun); });
   el.querySelector('#settingsCancel')?.addEventListener('click', closeSettings);
-  el.querySelector('#settingsSave')?.addEventListener('click', () => save(firstRun));
+  el.querySelector('#settingsSave')?.addEventListener('click', () => {
+    // The watchlist choices are stored on their own; this button saves them too.
+    const wl = activeTab === 'watchlist' && el.querySelector('#wlSave');
+    if (wl) wl.click(); else save(firstRun);
+  });
 
   // Wire Test buttons
   el.querySelectorAll('[data-test]').forEach(btn => {
@@ -181,6 +192,7 @@ function render(firstRun) {
   if ((activeTab === 'radarr' || activeTab === 'sonarr') && current.services[activeTab].url) {
     loadArrOptions(activeTab);
   }
+  if (activeTab === 'watchlist') loadWatchlist();
   if (activeTab === 'plex') {
     const btn = el.querySelector('#btnLoadPlexLibs');
     if (btn) btn.onclick = (e) => { e.preventDefault(); e.stopPropagation(); loadPlexLibraries(true); };
@@ -220,7 +232,7 @@ function guideBox(text, links = []) {
   const linkHtml = links.map(l => `<a href="${l.url}" target="_blank" rel="noopener" class="set-guide-link">${l.label} ↗</a>`).join(' · ');
   return `
     <div class="set-guide-box">
-      <span class="set-guide-icon">💡</span>
+      <span class="set-guide-icon"></span>
       <div class="set-guide-content">
         <div class="set-guide-text">${text}</div>
         ${linkHtml ? `<div class="set-guide-links">${linkHtml}</div>` : ''}
@@ -232,7 +244,7 @@ function guideBox(text, links = []) {
 function testBlock(s) {
   return `
     <div class="test-line" style="margin-top:14px;">
-      <button type="button" class="test-btn" data-test="${s}" type="button">⚡ Test Connection</button>
+      <button type="button" class="test-btn" data-test="${s}" type="button">Test Connection</button>
       <span class="test-result" id="test-${s}"></span>
     </div>
   `;
@@ -358,8 +370,8 @@ function renderTab(tab) {
       return guideBox('Plex integration allows NickSeer to verify media in your library, detect multi-server access, and personalize recommendations from your watch history.')
       + `<div style="background:rgba(18,24,38,0.7);border:1px solid rgba(46,155,214,0.3);border-radius:14px;padding:16px 18px;margin-bottom:18px;">
           <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px;">
-            <label class="set-field-lbl" style="margin:0;font-size:14.5px;font-weight:800;color:#ffffff;">👑 Choose Plex Server</label>
-            <button type="button" class="btn btn-ghost" id="btnRefreshPlexServers" style="padding:4px 12px;font-size:12px;border-radius:8px;">🔄 Refresh Servers</button>
+            <label class="set-field-lbl" style="margin:0;font-size:14.5px;font-weight:800;color:#ffffff;">Choose Plex Server</label>
+            <button type="button" class="btn btn-ghost" id="btnRefreshPlexServers" style="padding:4px 12px;font-size:12px;border-radius:8px;">Refresh Servers</button>
           </div>
           <div class="field-hint" style="margin-bottom:10px;">Select between your own server and invited/shared servers (e.g. Loumpakos, etc.).</div>
           <select class="custom-select set-select" id="plexServerDropdown" style="font-weight:800;color:#70c4f4;font-size:14px;background:#101826;padding:9px 14px;">
@@ -372,7 +384,7 @@ function renderTab(tab) {
       + `<div id="plexLibSectionWrap" style="margin-top:20px;">
           <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
             <label style="font-size:13.5px;font-weight:800;color:#f0f7ff;">Libraries to Sync & Scan</label>
-            <button type="button" class="btn btn-ghost" id="btnLoadPlexLibs" style="padding:5px 14px;font-size:12.5px;font-weight:700;border-radius:8px;background:rgba(46,155,214,0.15);border-color:rgba(46,155,214,0.35);color:#70c4f4;">🔍 Discover Libraries</button>
+            <button type="button" class="btn btn-ghost" id="btnLoadPlexLibs" style="padding:5px 14px;font-size:12.5px;font-weight:700;border-radius:8px;background:rgba(46,155,214,0.15);border-color:rgba(46,155,214,0.35);color:#70c4f4;">Discover Libraries</button>
           </div>
           <div class="hint" style="margin-bottom:10px;">Select which libraries to scan for ownership. Unchecked libraries will be ignored.</div>
           <div id="plexLibPickerList" style="background:rgba(18,24,38,0.7);border:1px solid rgba(255,255,255,0.08);border-radius:14px;padding:16px;display:flex;flex-direction:column;gap:8px;">
@@ -498,9 +510,9 @@ case 'tautulli':
                 Verify Telegram connectivity, bot credentials, and simulated system alert payloads without having to wait for actual hardware overheating.
               </div>
               <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
-                <button type="button" class="test-btn" data-test="telegram">⚡ Test Connection</button>
-                <button type="button" class="test-btn btn-test-alert" data-test-alert="systemTemp" style="background:rgba(255,107,107,0.18);color:#ff8b8b;border-color:rgba(255,107,107,0.35);">🔥 Send Test Temperature Alert</button>
-                <button type="button" class="test-btn btn-test-alert" data-test-alert="systemCpu" style="background:rgba(255,193,7,0.18);color:#ffc107;border-color:rgba(255,193,7,0.35);">⚠️ Send Test CPU Alert</button>
+                <button type="button" class="test-btn" data-test="telegram">Test Connection</button>
+                <button type="button" class="test-btn btn-test-alert" data-test-alert="systemTemp" style="background:rgba(255,107,107,0.18);color:#ff8b8b;border-color:rgba(255,107,107,0.35);">Send Test Temperature Alert</button>
+                <button type="button" class="test-btn btn-test-alert" data-test-alert="systemCpu" style="background:rgba(255,193,7,0.18);color:#ffc107;border-color:rgba(255,193,7,0.35);">Send Test CPU Alert</button>
               </div>
               <div style="margin-top:12px;"><span class="test-result" id="test-telegram"></span></div>
             </div>
@@ -545,6 +557,9 @@ case 'tautulli':
              </div>`
           + testBlock('discord');
       }
+      case 'watchlist':
+      return guideBox("When someone you include adds a movie or series to their Plex watchlist, it appears in Requests for you to approve. Titles you already have, or that were already requested or declined, are skipped. If another app such as Seerr does the same, turn it off there or you will get everything twice.")
+      + '<div id="watchlistPane"><div class="wl-empty">Loading your Plex friends…</div></div>';
       case 'general':
       return guideBox('Tune global recommendation behaviors, history scan depth, and application naming.')
       + `<div class="set-field"><label class="set-field-lbl">Recommendation Level</label>
@@ -552,6 +567,13 @@ case 'tautulli':
             <button data-val="1" class="${current.recommendation.level == 1 ? 'active' : ''}">Level 1 · Fast Rule-based</button>
             <button data-val="3" class="${current.recommendation.level == 3 ? 'active' : ''}">Level 3 · AI Augmented</button>
           </div>
+        </div>
+        <div class="set-field"><label class="set-field-lbl">Design</label>
+          <div class="seg" data-seg="app.titlePage" style="margin-top:4px;">
+            <button type="button" data-val="new" class="${current.app.titlePage === 'classic' ? '' : 'active'}">New design</button>
+            <button type="button" data-val="classic" class="${current.app.titlePage === 'classic' ? 'active' : ''}">Previous design</button>
+          </div>
+          <div class="field-hint">Changes all of NickSeer, for everyone. You can switch back at any time.</div>
         </div>
         ${field('Application Name', 'app.name', current.app.name, { ph: 'NickSeer' })}
         ${field('History Scan Depth', 'recommendation.historyDepth', current.recommendation.historyDepth, { type: 'number', hint: 'Number of recent watch events to analyze for user taste.' })}`;
@@ -582,11 +604,11 @@ async function loadPlexServers() {
 
       dropdown.innerHTML = res.servers.map((s, idx) => {
         const isOwned = s.owned;
-        const badge = isOwned ? '👑 (Owned Server)' : '🤝 (Invited / Shared)';
+        const badge = isOwned ? '(Owned Server)' : '(Invited / Shared)';
         const uri = s.bestUri || s.localUri || s.remoteUri || '';
         const isSelected = (currentSrvName && currentSrvName === s.name) || (currentUrl && (currentUrl === uri || currentUrl === s.localUri || currentUrl === s.remoteUri)) || (idx === 0 && !currentUrl);
         return `<option value="${encodeURIComponent(JSON.stringify(s))}" ${isSelected ? 'selected' : ''}>${s.name} ${badge}</option>`;
-      }).join('') + '<option value="custom">✏️ Custom Server URL…</option>';
+      }).join('') + '<option value="custom">Custom Server URL…</option>';
 
       dropdown.onchange = (e) => {
         e.preventDefault();
@@ -673,7 +695,7 @@ async function loadPlexLibraries(showToast = false) {
     
     if (listWrap) {
       if (!res.ok || !res.sections || !res.sections.length) {
-        listWrap.innerHTML = `<div style="padding:10px 0;"><span class="row-sub" style="color:#ff6b6b">⚠️ ${escHTML(res.error || 'No movie or TV libraries found for this server.')}</span></div>`;
+        listWrap.innerHTML = `<div style="padding:10px 0;"><span class="row-sub" style="color:#ff6b6b">${escHTML(res.error || 'No movie or TV libraries found for this server.')}</span></div>`;
         if (showToast) toast('✕ ' + (res.error || 'No libraries found'), 'bad');
         return;
       }
@@ -711,7 +733,7 @@ async function loadPlexLibraries(showToast = false) {
       if (discoverBtn) {
         discoverBtn.disabled = false;
         discoverBtn.textContent = '✓ Synced!';
-        setTimeout(() => { if (discoverBtn) discoverBtn.textContent = '🔍 Discover Libraries'; }, 2500);
+        setTimeout(() => { if (discoverBtn) discoverBtn.textContent = 'Discover Libraries'; }, 2500);
       }
 
       if (showToast) {
@@ -720,7 +742,7 @@ async function loadPlexLibraries(showToast = false) {
     }
   } catch (e) {
     if (listWrap) {
-      listWrap.innerHTML = `<div style="padding:10px 0;"><span class="row-sub" style="color:#ff6b6b">⚠️ ${escHTML(e.message)}</span></div>`;
+      listWrap.innerHTML = `<div style="padding:10px 0;"><span class="row-sub" style="color:#ff6b6b">${escHTML(e.message)}</span></div>`;
     }
     if (showToast) toast('✕ ' + e.message, 'bad');
   } finally {
@@ -744,12 +766,12 @@ async function loadUsers() {
     <div style="background:linear-gradient(135deg,rgba(229,160,13,0.14),rgba(46,155,214,0.12));border:1px solid rgba(229,160,13,0.35);border-radius:14px;padding:16px 18px;margin-bottom:18px;display:flex;align-items:center;justify-content:space-between;gap:16px;">
       <div>
         <div style="font-size:14.5px;font-weight:800;color:#f5c518;display:flex;align-items:center;gap:8px;">
-          <span>📥 Import Users & Friends from Plex</span>
+          <span>Import Users & Friends from Plex</span>
         </div>
         <div style="font-size:12.5px;color:#c9d1d9;margin-top:3px;">Automatically import your Plex home users and shared friends as NickSeer accounts.</div>
       </div>
       <button type="button" class="btn btn-gold" id="importPlexUsersBtn" style="background:linear-gradient(135deg,#e5a00d,#f5c518);color:#1a1500;font-weight:900;padding:9px 18px;border-radius:10px;cursor:pointer;flex-shrink:0;border:none;">
-        📥 Import from Plex
+        Import from Plex
       </button>
     </div>
 
@@ -800,12 +822,12 @@ async function loadUsers() {
         } else {
           toast('✕ ' + (res.error || 'Plex import failed'), 'bad');
           importBtn.disabled = false;
-          importBtn.textContent = '📥 Import from Plex';
+          importBtn.textContent = 'Import from Plex';
         }
       } catch (err) {
         toast('✕ ' + err.message, 'bad');
         importBtn.disabled = false;
-        importBtn.textContent = '📥 Import from Plex';
+        importBtn.textContent = 'Import from Plex';
       }
     };
   }
@@ -893,14 +915,14 @@ function userRow(u) {
         <div style="min-width:0"><div class="user-name">${name}</div>${noPw}</div>
         <div class="user-role-wrap">
           <select class="custom-select role-select" data-user="${name}">
-            <option value="admin" ${isAdmin ? 'selected' : ''}>🛡️ Admin</option>
-            <option value="user" ${!isAdmin ? 'selected' : ''}>👤 User</option>
+            <option value="admin" ${isAdmin ? 'selected' : ''}>Admin</option>
+            <option value="user" ${!isAdmin ? 'selected' : ''}>User</option>
           </select>
         </div>
       </div>
       <div class="user-actions">
-        <button type="button" class="mini-btn btn-change-pw" data-pw="${name}">🔑 ${u.password === false ? 'Set password' : 'Change password'}</button>
-        <button type="button" class="mini-btn danger btn-del-user" data-del="${name}">🗑️ Delete</button>
+        <button type="button" class="mini-btn btn-change-pw" data-pw="${name}">${u.password === false ? 'Set password' : 'Change password'}</button>
+        <button type="button" class="mini-btn danger btn-del-user" data-del="${name}">Delete</button>
       </div>
     </div>
   `;

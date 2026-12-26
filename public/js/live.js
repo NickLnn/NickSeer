@@ -1,3 +1,4 @@
+import { brandSvg } from './logos.js';
 import { escHTML, castTileHTML } from './util.js';
 import { applyScrollLock, releaseScrollLock, enableSheetDrag, clearSheetDrag } from './overlay.js';
 // live.js — "Live Streaming" tab. Now Watching shows the poster + rich stream
@@ -75,19 +76,19 @@ function header() {
 
 function sessionCard(s) {
   const title = s.grandparent ? `${s.grandparent} — ${s.title}` : s.title;
-  const state = s.state === 'paused' ? '<span class="live-pill pill-pause">⏸ Paused</span>' : s.state === 'buffering' ? '<span class="live-pill pill-buf">⟳ Buffering</span>' : '<span class="live-pill pill-play">▶ Playing</span>';
+  const state = s.state === 'paused' ? '<span class="live-pill pill-pause">Paused</span>' : s.state === 'buffering' ? '<span class="live-pill pill-buf">⟳ Buffering</span>' : '<span class="live-pill pill-play">Playing</span>';
   const isTC = /transcode/i.test(s.transcode || '') || /transcode/i.test(s.videoDecision || '') || /transcode/i.test(s.audioDecision || '');
   const dp = isTC ? '<span class="live-pill pill-tc">Transcode</span>' : '<span class="live-pill pill-dp">Direct Play</span>';
   const q4k = s.is4k ? '<span class="live-pill pill-4k">4K</span>' : (s.resolution ? `<span class="live-pill pill-info">${s.resolution}</span>` : '');
   const hdr = s.dynamicRange && !/sdr/i.test(s.dynamicRange) ? `<span class="live-pill pill-hdr">${s.dynamicRange}</span>` : '';
-  const poster = s.poster ? `<img class="live-poster" src="${s.poster}" alt="">` : `<div class="live-poster ph">${s.type === 'movie' ? '🎬' : '📺'}</div>`;
+  const poster = s.poster ? `<img class="live-poster" src="${s.poster}" alt="">` : `<div class="live-poster ph">${s.type === 'movie' ? '' : ''}</div>`;
   const audio = [s.audioCodec, s.audioChannels].filter(Boolean).join(' ');
   const vid = [s.videoCodec, s.container].filter(Boolean).join(' · ');
   const bw = s.bandwidth ? `${(s.bandwidth / 1000).toFixed(1)} Mbps` : '';
   const metaLines = [];
-  if (vid) metaLines.push(`🎞️ ${vid}`);
-  if (audio) metaLines.push(`🔊 ${audio}`);
-  metaLines.push(`🖥️ ${s.player || s.device || '—'}${bw ? ' · ' + bw : ''}`);
+  if (vid) metaLines.push(`${vid}`);
+  if (audio) metaLines.push(`${audio}`);
+  metaLines.push(`${s.player || s.device || '—'}${bw ? ' · ' + bw : ''}`);
   return `<div class="live-card" data-key="${escHTML(s.sessionKey || '')}" tabindex="0" role="button" aria-label="Stream details for ${escHTML(s.user || 'User')}">
     ${poster}
     <div class="live-main">
@@ -239,7 +240,7 @@ function decisionOf(d) {
   return { label: cap1(v), c: C_INFO };
 }
 const decBadge = (d) => { const x = decisionOf(d); return x ? `<span class="sd-dec" style="--sd-c:${x.c}">${x.label}</span>` : ''; };
-const statePill = (st) => (st === 'paused' ? '<span class="live-pill pill-pause">⏸ Paused</span>' : st === 'buffering' ? '<span class="live-pill pill-buf">⟳ Buffering</span>' : '<span class="live-pill pill-play">▶ Playing</span>');
+const statePill = (st) => (st === 'paused' ? '<span class="live-pill pill-pause">Paused</span>' : st === 'buffering' ? '<span class="live-pill pill-buf">⟳ Buffering</span>' : '<span class="live-pill pill-play">Playing</span>');
 const isTranscode = (s) => /transcode/i.test(`${s.transcode} ${s.videoDecision} ${s.audioDecision}`);
 
 function cmpTable(rows) {
@@ -272,34 +273,34 @@ function insightList(s, { live = true } = {}) {
   const limited = profile && !/original/i.test(profile);
   const srcRes = fmtRes(v.src?.resolution), outRes = fmtRes(v.out?.resolution);
   const codecChanged = v.src?.codec && v.out?.codec && v.src.codec !== v.out.codec;
-  if (!tc && !burn && !vCopy && !aCopy) add(C_DP, '✅', '<b>Direct Play</b> — the file is sent to the player untouched. Best quality, near-zero server load.');
-  if (burn) add(C_WARN, '💬', `<b>${escHTML(sub.codec || 'Image')} subtitles ${live ? 'are being' : 'were'} burned in</b>${vTC ? ' — this alone forces the video transcode.' : '.'}`, { cause: vTC, short: `${sub.codec || 'Image'} subtitles burned in`, tip: `Use text subtitles (SRT), or a player that can show ${sub.codec || 'image'} subtitles itself.` });
-  if (vTC && limited) add(C_TC, '📉', `Player quality ${live ? 'is' : 'was'} set to <b>${escHTML(profile)}</b>, below the source (${escHTML(fmtRate(f.bitrate) || srcRes)}).`, { cause: true, short: `Quality limited to ${profile}`, tip: 'Set the player\'s quality to Original (or raise the Remote Streaming limit in Plex) to allow Direct Play.' });
-  if (vTC && codecChanged && !limited && !burn) add(C_TC, '🎞️', `The player can't decode <b>${escHTML(v.src.codec)}${v.src.profile ? ' ' + escHTML(cap1(v.src.profile)) : ''}</b> video — converted to <b>${escHTML(v.out.codec)}</b>.`, { cause: true, short: `Player can't decode ${v.src.codec}`, tip: `Use a player with ${v.src.codec} support, or keep an H.264 version of this title.` });
-  if (aTC && a.src?.codec) add(C_DS, '🔊', `The player can't use <b>${escHTML(a.src.codec)}${a.src.profile ? ' ' + escHTML(cap1(a.src.profile)) : ''}</b> audio — converted to <b>${escHTML(a.out?.codec || '?')} ${escHTML(fmtCh(a.out?.channels, a.out?.layout))}</b>.`, { cause: true, short: `Audio ${a.src.codec} not supported`, tip: 'Audio conversion is cheap. For full quality, use a player or receiver that supports this format, or enable passthrough.' });
-  if (/hdr|dolby/i.test(v.src?.dynamicRange || '') && /sdr/i.test(v.out?.dynamicRange || '')) add(C_WARN, '🌈', `<b>HDR → SDR tone mapping</b>: the ${escHTML(v.src.dynamicRange)} source ${live ? 'is being' : 'was'} converted for an SDR screen. Colours look flatter than the original.`, { cause: vTC && !limited && !burn && !codecChanged, short: 'HDR not supported by the player', tip: 'Play on an HDR-capable TV/app to keep HDR and avoid tone mapping.' });
-  if (vTC && srcRes !== outRes && outRes) add(C_TC, '📐', `Resolution reduced <b>${escHTML(srcRes)} → ${escHTML(outRes)}</b>.`);
+  if (!tc && !burn && !vCopy && !aCopy) add(C_DP, '', '<b>Direct Play</b> — the file is sent to the player untouched. Best quality, near-zero server load.');
+  if (burn) add(C_WARN, '', `<b>${escHTML(sub.codec || 'Image')} subtitles ${live ? 'are being' : 'were'} burned in</b>${vTC ? ' — this alone forces the video transcode.' : '.'}`, { cause: vTC, short: `${sub.codec || 'Image'} subtitles burned in`, tip: `Use text subtitles (SRT), or a player that can show ${sub.codec || 'image'} subtitles itself.` });
+  if (vTC && limited) add(C_TC, '', `Player quality ${live ? 'is' : 'was'} set to <b>${escHTML(profile)}</b>, below the source (${escHTML(fmtRate(f.bitrate) || srcRes)}).`, { cause: true, short: `Quality limited to ${profile}`, tip: 'Set the player\'s quality to Original (or raise the Remote Streaming limit in Plex) to allow Direct Play.' });
+  if (vTC && codecChanged && !limited && !burn) add(C_TC, '', `The player can't decode <b>${escHTML(v.src.codec)}${v.src.profile ? ' ' + escHTML(cap1(v.src.profile)) : ''}</b> video — converted to <b>${escHTML(v.out.codec)}</b>.`, { cause: true, short: `Player can't decode ${v.src.codec}`, tip: `Use a player with ${v.src.codec} support, or keep an H.264 version of this title.` });
+  if (aTC && a.src?.codec) add(C_DS, '', `The player can't use <b>${escHTML(a.src.codec)}${a.src.profile ? ' ' + escHTML(cap1(a.src.profile)) : ''}</b> audio — converted to <b>${escHTML(a.out?.codec || '?')} ${escHTML(fmtCh(a.out?.channels, a.out?.layout))}</b>.`, { cause: true, short: `Audio ${a.src.codec} not supported`, tip: 'Audio conversion is cheap. For full quality, use a player or receiver that supports this format, or enable passthrough.' });
+  if (/hdr|dolby/i.test(v.src?.dynamicRange || '') && /sdr/i.test(v.out?.dynamicRange || '')) add(C_WARN, '', `<b>HDR → SDR tone mapping</b>: the ${escHTML(v.src.dynamicRange)} source ${live ? 'is being' : 'was'} converted for an SDR screen. Colours look flatter than the original.`, { cause: vTC && !limited && !burn && !codecChanged, short: 'HDR not supported by the player', tip: 'Play on an HDR-capable TV/app to keep HDR and avoid tone mapping.' });
+  if (vTC && srcRes !== outRes && outRes) add(C_TC, '', `Resolution reduced <b>${escHTML(srcRes)} → ${escHTML(outRes)}</b>.`);
   if (vTC && !out.some((x) => x.cause && x.c !== C_DS)) {
-    if (p.location === 'wan' || p.relayed) add(C_TC, '📶', 'No codec or subtitle mismatch — the bitrate was reduced to fit the <b>remote connection</b>.', { cause: true, short: 'Bitrate cut for the remote connection', tip: 'Raise the Remote Streaming limit in Plex (Settings → Remote Access) or the user\'s upload limit.' });
-    else add(C_INFO, '❔', 'Plex transcoded the video but no codec, subtitle or quality mismatch was recorded.', { cause: true, short: 'No recorded cause', tip: 'Check the player\'s quality setting — some apps default to a lower quality.' });
+    if (p.location === 'wan' || p.relayed) add(C_TC, '', 'No codec or subtitle mismatch — the bitrate was reduced to fit the <b>remote connection</b>.', { cause: true, short: 'Bitrate cut for the remote connection', tip: 'Raise the Remote Streaming limit in Plex (Settings → Remote Access) or the user\'s upload limit.' });
+    else add(C_INFO, '', 'Plex transcoded the video but no codec, subtitle or quality mismatch was recorded.', { cause: true, short: 'No recorded cause', tip: 'Check the player\'s quality setting — some apps default to a lower quality.' });
   }
   if (!tc && (vCopy || aCopy)) {
     const cont = f.container && f.streamContainer && f.container !== f.streamContainer ? ` (${escHTML(f.container)} → ${escHTML(f.streamContainer)})` : '';
-    add(C_DS, '📦', `<b>Direct Stream</b> — the container was repackaged${cont}, but video and audio were not re-encoded. No quality loss, very little server load.`, { cause: true, short: `Container repackaged${cont ? ' ' + cont.replace(/<[^>]+>/g, '') : ''}`, tip: 'Nothing to fix — this is nearly as good as Direct Play.' });
+    add(C_DS, '', `<b>Direct Stream</b> — the container was repackaged${cont}, but video and audio were not re-encoded. No quality loss, very little server load.`, { cause: true, short: `Container repackaged${cont ? ' ' + cont.replace(/<[^>]+>/g, '') : ''}`, tip: 'Nothing to fix — this is nearly as good as Direct Play.' });
   }
   if (tc) {
-    if (t.hwDecode || t.hwEncode) add(C_DP, '⚡', `Hardware transcoding: decode <b>${t.hwDecode ? escHTML(t.hwDecodeTitle || 'GPU') : 'CPU'}</b>, encode <b>${t.hwEncode ? escHTML(t.hwEncodeTitle || 'GPU') : 'CPU'}</b>.`);
-    else if (vTC) add(C_WARN, '🔥', `<b>Software transcoding</b> — the CPU ${live ? 'is doing' : 'did'} all the work. Hardware acceleration would cut server load sharply.`);
+    if (t.hwDecode || t.hwEncode) add(C_DP, '', `Hardware transcoding: decode <b>${t.hwDecode ? escHTML(t.hwDecodeTitle || 'GPU') : 'CPU'}</b>, encode <b>${t.hwEncode ? escHTML(t.hwEncodeTitle || 'GPU') : 'CPU'}</b>.`);
+    else if (vTC) add(C_WARN, '', `<b>Software transcoding</b> — the CPU ${live ? 'is doing' : 'did'} all the work. Hardware acceleration would cut server load sharply.`);
     const sp = Number(t.speed);
-    if (sp && sp < 1) add(C_TC, '🐢', `Transcoder is running <b>slower than real time (${sp.toFixed(1)}×)</b> — expect buffering.`);
-    else if (sp) add(C_DP, '🚀', `Transcoder speed <b>${sp.toFixed(1)}×</b> real time${t.throttled ? ' and throttled (it is comfortably ahead of playback)' : ''}.`);
+    if (sp && sp < 1) add(C_TC, '', `Transcoder is running <b>slower than real time (${sp.toFixed(1)}×)</b> — expect buffering.`);
+    else if (sp) add(C_DP, '', `Transcoder speed <b>${sp.toFixed(1)}×</b> real time${t.throttled ? ' and throttled (it is comfortably ahead of playback)' : ''}.`);
   }
-  if (p.relayed) add(C_TC, '🛰️', `<b>Plex Relay</b> ${live ? 'in use' : 'was used'} — the connection was routed through Plex's servers and bandwidth is capped. Check Remote Access / port forwarding.`);
-  if (p.location === 'wan' && p.secure === false) add(C_WARN, '🔓', 'Remote stream over an <b>insecure</b> connection.');
+  if (p.relayed) add(C_TC, '', `<b>Plex Relay</b> ${live ? 'in use' : 'was used'} — the connection was routed through Plex's servers and bandwidth is capped. Check Remote Access / port forwarding.`);
+  if (p.location === 'wan' && p.secure === false) add(C_WARN, '', 'Remote stream over an <b>insecure</b> connection.');
   if (live && s.state === 'buffering') add(C_DS, '⟳', 'The player is <b>buffering</b> right now.');
   return out;
 }
-const insightHTML = (x) => `<div class="sd-ins" style="--sd-c:${x.c}"><span class="i">${x.i}</span><span>${x.msg}${x.tip ? `<br><small class="sd-tip">💡 ${escHTML(x.tip)}</small>` : ''}</span></div>`;
+const insightHTML = (x) => `<div class="sd-ins" style="--sd-c:${x.c}"><span class="i">${x.i}</span><span>${x.msg}${x.tip ? `<br><small class="sd-tip">${escHTML(x.tip)}</small>` : ''}</span></div>`;
 const insights = (s, opts) => insightList(s, opts).map(insightHTML).join('');
 
 function streamParts(s, opts) {
@@ -314,18 +315,18 @@ function streamParts(s, opts) {
   const midSub = tc ? [t.hwDecode || t.hwEncode ? `${t.hwDecode ? t.hwDecodeTitle || 'HW' : 'CPU'} → ${t.hwEncode ? t.hwEncodeTitle || 'HW' : 'CPU'}` : 'Software', t.speed ? `${Number(t.speed).toFixed(1)}×` : ''].filter(Boolean).join(' · ') : 'No processing';
   const bw = p.bandwidth || s.bandwidth;
   const pipe = `<div class="sd-pipe ${s.state === 'playing' ? '' : 'paused'}" style="--sd-c:${c}">
-      <div class="sd-node"><div class="ic">💾</div><div class="lb">Source file</div><div class="v">${escHTML(srcV || '—')}</div><div class="s">${escHTML([fmtRate(f.bitrate), f.container].filter(Boolean).join(' · '))}</div></div>
+      <div class="sd-node"><div class="ic"></div><div class="lb">Source file</div><div class="v">${escHTML(srcV || '—')}</div><div class="s">${escHTML([fmtRate(f.bitrate), f.container].filter(Boolean).join(' · '))}</div></div>
       <div class="sd-link"><em>${escHTML(tc ? 'Transcode' : 'Original')}</em></div>
-      <div class="sd-node mid"><div class="ic">${tc ? '⚙️' : '🟢'}</div><div class="lb">Plex server</div><div class="v">${midTitle}</div><div class="s">${escHTML(midSub)}</div></div>
+      <div class="sd-node mid"><div class="ic">${tc ? '' : ''}</div><div class="lb">Plex server</div><div class="v">${midTitle}</div><div class="s">${escHTML(midSub)}</div></div>
       <div class="sd-link"><em>${escHTML([fmtRate(bw), (p.location || '').toUpperCase()].filter(Boolean).join(' · ') || 'Stream')}</em></div>
-      <div class="sd-node"><div class="ic">📺</div><div class="lb">${escHTML(p.platform || s.device || 'Player')}</div><div class="v">${escHTML(p.device || p.name || s.player || '—')}</div><div class="s">${escHTML(outV)}</div></div>
+      <div class="sd-node"><div class="ic"></div><div class="lb">${escHTML(p.platform || s.device || 'Player')}</div><div class="v">${escHTML(p.device || p.name || s.player || '—')}</div><div class="s">${escHTML(outV)}</div></div>
     </div>`;
   const srcRate = f.bitrate || 0, outRate = f.streamBitrate || (tc ? 0 : srcRate);
   const meter = srcRate ? `<div class="sd-meter">
       <div class="row"><span>Source bitrate</span><span>${fmtRate(srcRate)}</span></div><div class="bar"><i style="width:100%;background:#5d6270"></i></div>
       <div class="row"><span>Streamed bitrate</span><span>${fmtRate(outRate) || '—'}${outRate && srcRate ? ` · ${Math.round((outRate / srcRate) * 100)}%` : ''}</span></div><div class="bar"><i style="width:${Math.min(100, srcRate ? (outRate / srcRate) * 100 : 0)}%;background:${c}"></i></div>
     </div>` : '';
-  const videoPanel = panel('🎞️', 'Video', decBadge(v.decision || s.videoDecision), cmpTable([
+  const videoPanel = panel('', 'Video', decBadge(v.decision || s.videoDecision), cmpTable([
     ['Codec', v.src?.codec, v.out?.codec],
     ['Resolution', fmtRes(v.src?.resolution), fmtRes(v.out?.resolution)],
     ['Frame size', v.src?.width ? `${v.src.width}×${v.src.height}` : '', v.out?.width ? `${v.out.width}×${v.out.height}` : ''],
@@ -338,7 +339,7 @@ function streamParts(s, opts) {
     ['Chroma', v.src?.chroma, null],
     ['Aspect / scan', [v.src?.aspect ? v.src.aspect + ':1' : '', cap1(v.src?.scan)].filter(Boolean).join(' · '), null]
   ]) + meter);
-  const audioPanel = panel('🔊', 'Audio', decBadge(a.decision || s.audioDecision), cmpTable([
+  const audioPanel = panel('', 'Audio', decBadge(a.decision || s.audioDecision), cmpTable([
     ['Codec', a.src?.codec, a.out?.codec],
     ['Profile', cap1(a.src?.profile), null],
     ['Channels', fmtCh(a.src?.channels, a.src?.layout), fmtCh(a.out?.channels, a.out?.layout)],
@@ -346,10 +347,10 @@ function streamParts(s, opts) {
     ['Language', a.src?.language, a.out?.language],
     ['Sample rate', a.src?.sampleRate ? `${(a.src.sampleRate / 1000).toFixed(1)} kHz` : '', null]
   ]));
-  const subPanel = panel('💬', 'Subtitles', sub.on ? decBadge(sub.decision) : '', sub.on
+  const subPanel = panel('', 'Subtitles', sub.on ? decBadge(sub.decision) : '', sub.on
     ? kv([['Language', sub.language], ['Format', sub.codec], ['Delivered as', sub.outCodec], ['Forced', sub.forced ? 'Yes' : 'No']])
     : '<div class="sd-kv" style="color:#9aa0ad">Subtitles off</div>');
-  const tcPanel = tc ? panel('⚙️', 'Transcoder', decBadge(t.decision), kv([
+  const tcPanel = tc ? panel('', 'Transcoder', decBadge(t.decision), kv([
     ['Speed', t.speed ? `${Number(t.speed).toFixed(1)}× real time` : ''],
     ['Throttled', t.throttled ? 'Yes' : 'No'],
     ['HW requested', t.hwRequested ? 'Yes' : 'No'],
@@ -357,16 +358,16 @@ function streamParts(s, opts) {
     ['Encoding', t.hwEncode ? `Hardware (${t.hwEncodeTitle || 'GPU'})` : 'Software (CPU)'],
     ['Buffered ahead', d.transcodeProgress ? `${d.transcodeProgress}% of file` : '']
   ])) : '';
-  const playerPanel = panel('📺', 'Player', '', kv([
+  const playerPanel = panel('', 'Player', '', kv([
     ['Device', p.device || s.player], ['Name', p.name !== (p.device || s.player) ? p.name : ''], ['App', [p.product, p.productVersion].filter(Boolean).join(' ')],
     ['Platform', [p.platform || s.device, p.platformVersion].filter(Boolean).join(' ')],
     ['Quality setting', f.qualityProfile]
   ]));
-  const netPanel = panel('🌐', 'Network', p.location ? `<span class="sd-dec" style="--sd-c:${p.location === 'lan' ? C_DP : C_INFO}">${p.location === 'lan' ? 'Local' : 'Remote'}</span>` : '', kv([
-    ['Bandwidth', fmtRate(bw)], ['IP address', p.ip], ['Location', p.location ? (p.location === 'lan' ? 'LAN (home network)' : 'WAN (internet)') : ''],
+  const netPanel = panel('', 'Network', p.location ? `<span class="sd-dec" style="--sd-c:${p.location === 'lan' ? C_DP : C_INFO}">${p.location === 'lan' ? 'Local' : 'Remote'}</span>` : '', kv([
+    ['Bandwidth', fmtRate(bw)], ['IP address', p.ip], ['Watching from', p.location === 'lan' ? 'Home' : p.place], ['Connection', p.location ? (p.location === 'lan' ? 'Home network' : 'Internet') : ''],
     ['Secure', p.secure == null ? '' : p.secure ? 'Yes' : 'No'], ['Relayed', p.relayed ? 'Yes — Plex Relay' : 'No']
   ]));
-  const filePanel = panel('📁', 'File', '', `${f.name ? `<div class="sd-file">${escHTML(f.name)}</div>` : ''}${kv([
+  const filePanel = panel('', 'File', '', `${f.name ? `<div class="sd-file">${escHTML(f.name)}</div>` : ''}${kv([
     ['Size', fmtSize(f.size)], ['Container', f.container && f.streamContainer && f.container !== f.streamContainer ? `${f.container} → ${f.streamContainer}` : f.container],
     ['Overall bitrate', fmtRate(f.bitrate)], ['Optimized version', f.optimized ? 'Yes' : ''], ['Synced', f.synced ? 'Yes' : '']
   ])}`);
@@ -378,7 +379,7 @@ function liveHTML(s, ended) {
   const d = s.detail || {};
   const tc = isTranscode(s);
   const { pipe, ins, grid } = streamParts(s);
-  return `${ended ? '<div class="sd-ended">⏹ This stream has ended — showing the last known details.</div>' : ''}
+  return `${ended ? '<div class="sd-ended">This stream has ended — showing the last known details.</div>' : ''}
     <section class="sd-box sd-prog">
       <div class="sd-prog-top">${statePill(s.state)}${tc ? '<span class="live-pill pill-tc">Transcode</span>' : '<span class="live-pill pill-dp">Direct Play</span>'}${s.is4k ? '<span class="live-pill pill-4k">4K</span>' : ''}${s.dynamicRange && !/sdr/i.test(s.dynamicRange) ? `<span class="live-pill pill-hdr">${escHTML(s.dynamicRange)}</span>` : ''}
         <span class="sd-time"><b data-sd="pos">0:00</b> / <span data-sd="dur">0:00</span></span></div>
@@ -386,7 +387,7 @@ function liveHTML(s, ended) {
       <div class="sd-prog-meta"><span><b data-sd="pct">0%</b> watched</span><span><b data-sd="left">—</b> left</span><span>Ends ≈ <b data-sd="eta">—</b></span>${d.transcodeProgress ? `<span>Transcoded <b>${d.transcodeProgress}%</b></span>` : ''}</div>
     </section>
     <section class="sd-box">${pipe}</section>
-    ${ins ? `<section class="sd-box"><div class="sd-ph"><span>🧠</span><h4>What's happening</h4></div><div class="sd-insights">${ins}</div></section>` : ''}
+    ${ins ? `<section class="sd-box"><div class="sd-ph"><span></span><h4>What's happening</h4></div><div class="sd-insights">${ins}</div></section>` : ''}
     ${grid}`;
 }
 
@@ -401,7 +402,7 @@ function heroHTML(s) {
   return `<div class="sd-hero">
       ${bg ? `<div class="sd-hero-bg" style="background-image:url('${escHTML(bg)}')"></div>` : ''}
       <div class="sd-hero-in">
-        ${s.poster ? `<img class="sd-poster" src="${escHTML(s.poster)}" alt="">` : `<div class="sd-poster ph">${show ? '📺' : '🎬'}</div>`}
+        ${s.poster ? `<img class="sd-poster" src="${escHTML(s.poster)}" alt="">` : `<div class="sd-poster ph">${show ? '' : ''}</div>`}
         <div class="sd-head">
           <span class="sd-kicker"><i></i>Live${se ? ' · ' + se : ''}</span>
           <h2 class="sd-h">${escHTML(title || '')}</h2>
@@ -420,11 +421,11 @@ function aboutHTML(s, info) {
   const cast = (info?.cast || []).slice(0, 14);
   const people = kv([['Director', (d.directors || []).join(', ')], ['Released', d.released || info?.releaseDate || ''], ['Studio', d.studio]]);
   if (!overview && !cast.length && !s.tmdbId) return '';
-  return `<section class="sd-box sd-about"><div class="sd-ph"><span>🎬</span><h4>About</h4></div>
+  return `<section class="sd-box sd-about"><div class="sd-ph"><span></span><h4>About</h4></div>
     ${tagline ? `<p class="sd-tag">${escHTML(tagline)}</p>` : ''}
     ${overview ? `<p>${escHTML(overview)}</p>` : info === undefined ? '<p style="color:#7d8290">Loading details…</p>' : ''}
     ${people}
-    ${cast.length ? `<div class="sd-ph" style="margin-top:16px"><span>⭐</span><h4>Cast</h4></div><div class="cast-row sd-cast">${cast.map((c, i) => `<div class="cast" role="button" tabindex="0" data-sd-person="${i}" aria-label="${escHTML(c.character ? `${c.name} as ${c.character}` : c.name || '')}">${castTileHTML(c)}</div>`).join('')}</div>` : ''}
+    ${cast.length ? `<div class="sd-ph" style="margin-top:16px"><span></span><h4>Cast</h4></div><div class="cast-row sd-cast">${cast.map((c, i) => `<div class="cast" role="button" tabindex="0" data-sd-person="${i}" aria-label="${escHTML(c.character ? `${c.name} as ${c.character}` : c.name || '')}">${castTileHTML(c)}</div>`).join('')}</div>` : ''}
     ${s.tmdbId ? '<div class="sd-actions"><button class="sd-btn" data-sd-act="open">Open title page</button></div>' : ''}
   </section>`;
 }
@@ -511,8 +512,8 @@ async function openStream(key) {
   const paintRates = () => {
     const el = card.querySelector('[data-sd="rates"]');
     if (!el || sdKey !== key) return;
-    el.innerHTML = (rates.imdb != null ? `<${rates.imdbUrl ? `a href="${escHTML(rates.imdbUrl)}" target="_blank" rel="noopener"` : 'span'} class="sd-rate imdb" title="IMDb rating"><i>IMDb</i><b>${Number(rates.imdb).toFixed(1)}</b><small>/10${rates.imdbVotes ? ` · ${escHTML(rates.imdbVotes)}` : ''}</small></${rates.imdbUrl ? 'a' : 'span'}>` : '')
-      + (rates.tmdb ? `<span class="sd-rate tmdb" title="TMDB rating"><i>TMDB</i><b>${Number(rates.tmdb).toFixed(1)}</b><small>/10</small></span>` : '');
+    el.innerHTML = (rates.imdb != null ? `<${rates.imdbUrl ? `a href="${escHTML(rates.imdbUrl)}" target="_blank" rel="noopener"` : 'span'} class="sd-rate imdb" title="IMDb rating">${brandSvg('imdb', 15)}<b>${Number(rates.imdb).toFixed(1)}</b><small>/10${rates.imdbVotes ? ` · ${escHTML(rates.imdbVotes)}` : ''}</small></${rates.imdbUrl ? 'a' : 'span'}>` : '')
+      + (rates.tmdb ? `<span class="sd-rate tmdb" title="TMDB rating">${brandSvg('tmdb', 15)}<b>${Number(rates.tmdb).toFixed(1)}</b><small>/10</small></span>` : '');
   };
   fetch('/api/discover/imdb-ratings', { method: 'POST', headers: { 'Content-Type': 'application/json', ...authHeaders() }, body: JSON.stringify({ items: [{ media, id: s.tmdbId }] }) })
     .then((r) => r.json()).then((r) => {
@@ -671,7 +672,7 @@ function splitBar(dec) {
 
 function playRowHTML(r, { showUser = true, showTitle = true } = {}) {
   const dec = decOf(r.decision);
-  const poster = r.poster ? `<img class="stat-mini" src="${escHTML(r.poster)}" alt="" loading="lazy">` : `<div class="stat-mini ph">${r.ep ? '📺' : '🎬'}</div>`;
+  const poster = r.poster ? `<img class="stat-mini" src="${escHTML(r.poster)}" alt="" loading="lazy">` : `<div class="stat-mini ph">${r.ep ? '' : ''}</div>`;
   const epLine = `${epTag(r)}${r.episodeTitle ? ' · ' + r.episodeTitle : ''}`;
   const line1 = showTitle ? escHTML(r.title || '—') : escHTML(r.ep ? epLine : fmtWhen(r.date));
   const line2 = showTitle && r.ep ? `<div class="lh-e">${escHTML(epLine)}</div>` : '';
@@ -807,7 +808,7 @@ function closeSheet() {
 }
 
 function sheetHero({ bg, poster, posterHTML, posterPh, kicker, title, sub, facts, who, back }) {
-  const art = posterHTML || (poster ? `<img class="sd-poster" src="${escHTML(poster)}" alt="">` : `<div class="sd-poster ph">${posterPh || '🎬'}</div>`);
+  const art = posterHTML || (poster ? `<img class="sd-poster" src="${escHTML(poster)}" alt="">` : `<div class="sd-poster ph">${posterPh || ''}</div>`);
   return `<div class="sd-hero${back ? ' ls-hasback' : ''}">
     ${bg ? `<div class="sd-hero-bg" style="background-image:url('${escHTML(bg)}')"></div>` : ''}
     <div class="sd-hero-in">
@@ -838,7 +839,7 @@ function playSheet(row) {
   return async (slot, alive, back) => {
     const dec = decOf(row.decision);
     slot.innerHTML = `${sheetHero({
-      bg: row.backdrop || row.poster, poster: row.poster, posterPh: row.ep ? '📺' : '🎬',
+      bg: row.backdrop || row.poster, poster: row.poster, posterPh: row.ep ? '' : '',
       kicker: `Played · ${fmtWhen(row.date)}`, title: row.title,
       sub: row.ep ? `${epTag(row)}${row.episodeTitle ? ' · ' + row.episodeTitle : ''}` : '',
       facts: [row.year, row.duration ? `${fmtSecs(row.duration)} watched` : '', `${row.percent}% of runtime`].filter(Boolean).map((x) => `<span>${escHTML(x)}</span>`).join(''),
@@ -855,10 +856,10 @@ function playSheet(row) {
     det.player = { ...dp, name: row.player || dp.name, device: dp.device || row.player, platform: row.platform || dp.platform, product: row.product || dp.product, ip: row.ip || dp.ip, location: row.location || dp.location, secure: row.secure ?? dp.secure, relayed: row.relayed || dp.relayed };
     const s = { transcode: row.decision, videoDecision: det.video?.decision, audioDecision: det.audio?.decision, state: 'stopped', player: row.player, device: row.platform, detail: det };
     const main = d.detail ? insightList(s, { live: false }).find((x) => x.cause) : null;
-    const why = main ? `<b>${escHTML(main.short)}</b>${main.tip ? `<small>💡 ${escHTML(main.tip)}</small>` : ''}`
+    const why = main ? `<b>${escHTML(main.short)}</b>${main.tip ? `<small>${escHTML(main.tip)}</small>` : ''}`
       : row.decision === 'direct play' ? 'The file was played untouched — best possible quality, no server load.' : 'No details were recorded for this play.';
     const verdict = `<section class="sd-box ls-verdict" style="--sd-c:${dec.c}"><div class="big">${dec.label}</div><div class="why">${why}</div></section>`;
-    const session = box('🕒', 'Session', kv([
+    const session = box('', 'Session', kv([
       ['Started', fmtWhen(row.started || row.date)], ['Stopped', fmtWhen(row.stopped)],
       ['Watched', row.duration ? fmtSecs(row.duration) : ''], ['Paused', row.paused ? fmtSecs(row.paused) : 'Never'],
       ['Progress', `${row.percent}%${row.watched ? ' · marked watched' : ''}`], ['User', row.user]
@@ -871,7 +872,7 @@ function playSheet(row) {
     const { pipe, ins, grid } = streamParts(s, { live: false });
     body.innerHTML = `${verdict}
       <section class="sd-box">${pipe}</section>
-      ${ins ? box('🧠', 'Why it played this way', `<div class="sd-insights">${ins}</div>`) : ''}
+      ${ins ? box('', 'Why it played this way', `<div class="sd-insights">${ins}</div>`) : ''}
       ${session}
       ${grid}${open}`;
   };
@@ -881,7 +882,7 @@ function playSheet(row) {
 function titleSheet(t) {
   return async (slot, alive, back) => {
     const tv = t.media === 'tv';
-    slot.innerHTML = `${sheetHero({ bg: t.backdrop || t.poster, poster: t.poster, posterPh: tv ? '📺' : '🎬', kicker: `${tv ? 'Series' : 'Movie'} · ${daysLabel(statDays)}`, title: t.name, facts: t.year ? `<span>${escHTML(t.year)}</span>` : '', back })}<div class="sd-body"><div class="ls-loading">Loading plays…</div></div>`;
+    slot.innerHTML = `${sheetHero({ bg: t.backdrop || t.poster, poster: t.poster, posterPh: tv ? '' : '', kicker: `${tv ? 'Series' : 'Movie'} · ${daysLabel(statDays)}`, title: t.name, facts: t.year ? `<span>${escHTML(t.year)}</span>` : '', back })}<div class="sd-body"><div class="ls-loading">Loading plays…</div></div>`;
     const body = slot.querySelector('.sd-body');
     const q = new URLSearchParams({ days: statDays, length: 30, summary: 1 });
     if (tv && t.showKey) q.set('showKey', t.showKey);
@@ -895,13 +896,13 @@ function titleSheet(t) {
     const open = id ? `<div class="sd-actions"><button class="sd-btn" data-ls-open="${reg('open', { id, media: t.tmdbMedia || (tv ? 'tv' : 'movie'), title: t.name, poster: t.poster, backdrop: t.backdrop })}">Open title page</button></div>` : '';
     const rows = d.rows || [];
     body.innerHTML = `${tiles([[`${s.plays || 0}${s.capped ? '+' : ''}`, 'Plays'], [(s.users || []).length, 'Viewers'], [fmtSecs(s.seconds), 'Watch time'], [`${s.avgPercent || 0}%`, 'Avg. completion'], [tcPct(s.decisions), 'Transcoded']])}
-      ${box('⚙️', 'How it played', splitBar(s.decisions) || '<div class="ls-note">No data.</div>')}
+      ${box('', 'How it played', splitBar(s.decisions) || '<div class="ls-note">No data.</div>')}
       <div class="sd-grid">
-        ${box('👤', 'Who watched', bars(s.users, { link: userLink }))}
-        ${box('🖥️', 'Platforms', bars(s.platforms))}
-        ${tv ? box('📺', 'Most played episodes', bars((s.episodes || []).slice(0, 10))) : ''}
+        ${box('', 'Who watched', bars(s.users, { link: userLink }))}
+        ${box('', 'Platforms', bars(s.platforms))}
+        ${tv ? box('', 'Most played episodes', bars((s.episodes || []).slice(0, 10))) : ''}
       </div>
-      ${box('🕒', 'Plays', `<div class="ls-plays">${rows.map((r) => playRowHTML(r, { showTitle: false })).join('') || '<div class="ls-note">No plays.</div>'}</div>${d.total > rows.length ? `<div class="ls-note" style="margin-top:8px">Showing the latest ${rows.length} of ${d.total}.</div>` : ''}`)}
+      ${box('', 'Plays', `<div class="ls-plays">${rows.map((r) => playRowHTML(r, { showTitle: false })).join('') || '<div class="ls-note">No plays.</div>'}</div>${d.total > rows.length ? `<div class="ls-note" style="margin-top:8px">Showing the latest ${rows.length} of ${d.total}.</div>` : ''}`)}
       ${open}`;
   };
 }
@@ -909,7 +910,7 @@ function titleSheet(t) {
 // ---------------- User drill-down ----------------
 function userSheet(u) {
   return async (slot, alive, back) => {
-    const art = u.thumb ? `<img class="sd-poster round" src="${escHTML(u.thumb)}" alt="" referrerpolicy="no-referrer">` : '<div class="sd-poster ph round">👤</div>';
+    const art = u.thumb ? `<img class="sd-poster round" src="${escHTML(u.thumb)}" alt="" referrerpolicy="no-referrer">` : '<div class="sd-poster ph round"></div>';
     slot.innerHTML = `${sheetHero({ posterHTML: art, kicker: `User · ${daysLabel(statDays)}`, title: u.name, back })}<div class="sd-body"><div class="ls-loading">Loading activity…</div></div>`;
     const body = slot.querySelector('.sd-body');
     const d = await api(`/api/discover/live/history?${new URLSearchParams({ days: statDays, length: 30, summary: 1, user: u.userId })}`);
@@ -917,16 +918,16 @@ function userSheet(u) {
     if (d.error) { body.innerHTML = `<div class="sd-ended">${escHTML(d.error)}</div>`; return; }
     const s = d.summary || {};
     const titles = s.titles || [];
-    const posters = titles.length ? `<div class="ls-posters">${titles.map((t) => `<div class="ls-pt" role="button" tabindex="0" data-ls="${titleLink(t)}">${t.poster ? `<img src="${escHTML(t.poster)}" alt="" loading="lazy">` : `<div class="ph">${t.media === 'tv' ? '📺' : '🎬'}</div>`}<div class="nm">${escHTML(t.name)}</div><div class="ct">${plural(t.plays, 'play')} · ${fmtSecs(t.seconds)}</div></div>`).join('')}</div>` : '<div class="ls-note">No plays.</div>';
+    const posters = titles.length ? `<div class="ls-posters">${titles.map((t) => `<div class="ls-pt" role="button" tabindex="0" data-ls="${titleLink(t)}">${t.poster ? `<img src="${escHTML(t.poster)}" alt="" loading="lazy">` : `<div class="ph">${t.media === 'tv' ? '' : ''}</div>`}<div class="nm">${escHTML(t.name)}</div><div class="ct">${plural(t.plays, 'play')} · ${fmtSecs(t.seconds)}</div></div>`).join('')}</div>` : '<div class="ls-note">No plays.</div>';
     const rows = d.rows || [];
     body.innerHTML = `${tiles([[`${s.plays || 0}${s.capped ? '+' : ''}`, 'Plays'], [fmtSecs(s.seconds), 'Watch time'], [s.titleCount ?? titles.length, 'Titles'], [`${s.avgPercent || 0}%`, 'Avg. completion'], [tcPct(s.decisions), 'Transcoded']])}
-      ${box('⚙️', 'How their plays were delivered', splitBar(s.decisions) || '<div class="ls-note">No data.</div>')}
-      ${box('🔥', 'Most watched', posters)}
+      ${box('', 'How their plays were delivered', splitBar(s.decisions) || '<div class="ls-note">No data.</div>')}
+      ${box('', 'Most watched', posters)}
       <div class="sd-grid">
-        ${box('🖥️', 'Platforms', bars(s.platforms))}
-        ${box('📺', 'Players', bars(s.players))}
+        ${box('', 'Platforms', bars(s.platforms))}
+        ${box('', 'Players', bars(s.players))}
       </div>
-      ${box('🕒', 'Recent plays', `<div class="ls-plays">${rows.map((r) => playRowHTML(r, { showUser: false })).join('') || '<div class="ls-note">No plays.</div>'}</div>`)}`;
+      ${box('', 'Recent plays', `<div class="ls-plays">${rows.map((r) => playRowHTML(r, { showUser: false })).join('') || '<div class="ls-note">No plays.</div>'}</div>`)}`;
   };
 }
 
@@ -937,7 +938,7 @@ async function renderNow(root) {
   latest.clear();
   sessions.forEach((s) => { if (s.sessionKey) latest.set(s.sessionKey, s); });
   syncOpenSheet();
-  if (!sessions.length) { root.insertAdjacentHTML('beforeend', `<div class="live-empty">😴 Nobody is watching right now.</div>`); return; }
+  if (!sessions.length) { root.insertAdjacentHTML('beforeend', `<div class="live-empty">Nobody is watching right now.</div>`); return; }
   const grid = document.createElement('div'); grid.className = 'live-grid';
   grid.innerHTML = sessions.map(sessionCard).join('');
   root.appendChild(grid);
@@ -994,7 +995,7 @@ async function renderStats(root) {
   const item = (i, art, r, key) => `<div class="stat-item"${key ? ` role="button" tabindex="0" data-ls="${key}" aria-label="More about ${escHTML(r.name || '')}"` : ''}><span class="stat-rank">${i + 1}</span>${art}<span class="stat-name">${escHTML(r.name || '—')}</span><span class="stat-plays">${r.total} plays</span></div>`;
   const col = (title, rows, fn) => `<div class="stat-col"><h4>${title}</h4>${(rows || []).length ? rows.map(fn).join('') : '<div class="row-sub">No data.</div>'}</div>`;
   const titleRow = (media) => (r, i) => {
-    const art = r.poster ? `<img class="stat-mini" src="${escHTML(r.poster)}" alt="">` : `<div class="stat-mini ph">${media === 'tv' ? '📺' : '🎬'}</div>`;
+    const art = r.poster ? `<img class="stat-mini" src="${escHTML(r.poster)}" alt="">` : `<div class="stat-mini ph">${media === 'tv' ? '' : ''}</div>`;
     const t = { name: r.name, year: r.year, media, poster: r.poster, tmdbId: r.id, tmdbMedia: r.media, ratingKey: media === 'movie' ? r.ratingKey : null, showKey: media === 'tv' ? r.ratingKey : null };
     return item(i, art, r, r.ratingKey ? reg('title', t) : '');
   };
@@ -1003,7 +1004,7 @@ async function renderStats(root) {
   const userRow = (r, i) => item(i, userAvatar(r.name, r.thumb), r, r.userId != null ? reg('user', { userId: r.userId, name: r.name, thumb: r.thumb }) : '');
   const platRow = (r, i) => item(i, platformBadge(r.name), r, '');
   const wrap = document.createElement('div'); wrap.className = 'stat-cols';
-  wrap.innerHTML = col('🎬 Top Movies', d.topMovies, titleRow('movie')) + col('📺 Top TV', d.topTv, titleRow('tv')) + col('👤 Top Users', d.topUsers, userRow) + col('🖥️ Top Platforms', d.topPlatforms, platRow);
+  wrap.innerHTML = col('Top Movies', d.topMovies, titleRow('movie')) + col('Top TV', d.topTv, titleRow('tv')) + col('Top Users', d.topUsers, userRow) + col('Top Platforms', d.topPlatforms, platRow);
   root.appendChild(wrap);
 }
 

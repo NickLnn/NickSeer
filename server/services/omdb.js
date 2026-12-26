@@ -1,8 +1,10 @@
 // omdb.js — Multi-source IMDb rating resolver with automatic fallback.
 // Tier 1: OMDb API (if a valid API key is configured).
-// Tier 2: Cinemeta / Stremio Open Metadata (Free, fast, no API key needed, official IMDb ratings).
+// Tier 2: IMDb's own daily ratings file (imdbdata.js; no key needed).
+// Tier 3: Cinemeta / Stremio Open Metadata (free; misses many recent titles).
 import { load } from '../config.js';
-import { cached, TTL_DAY } from '../lib/cache.js';
+import { cached, TTL_DAY, TTL_HOUR } from '../lib/cache.js';
+import imdbdata from './imdbdata.js';
 
 const CINEMETA_BASE = 'https://v3-cinemeta.strem.io/meta';
 
@@ -69,10 +71,13 @@ export async function test() {
   throw new Error('Could not reach ratings provider');
 }
 
-// Return { rating, votes, imdbId } for an IMDb ID, cached for 24h.
+// Return { rating, votes, imdbId } for an IMDb ID, cached for 24h. No score, or
+// one from the last resort, is asked again after an hour: a new title gets its
+// score within days and must not wait for it longer than needed.
+const ratingTtl = (v) => (v && v.source !== 'cinemeta' ? TTL_DAY : TTL_HOUR);
 export async function byImdbId(imdbId, media = 'movie') {
   if (!imdbId) return null;
-  return cached(`rating:${imdbId}`, TTL_DAY, async () => {
+  return cached(`rating:v2:${imdbId}`, ratingTtl, async () => {
     // 1) Try OMDb if key configured
     if (omdbKey()) {
       try {
@@ -82,10 +87,16 @@ export async function byImdbId(imdbId, media = 'movie') {
           const votes = d.imdbVotes && d.imdbVotes !== 'N/A' ? d.imdbVotes : null;
           return { rating, votes, imdbId, source: 'omdb' };
         }
-      } catch { /* fallback to cinemeta */ }
+      } catch { /* next source */ }
     }
 
-    // 2) Free Cinemeta fallback (official IMDb rating)
+    // 2) IMDb's daily file
+    try {
+      const r = await imdbdata.lookup(imdbId);
+      if (r) return { rating: r.rating, votes: r.votes ? r.votes.toLocaleString('en-US') : null, imdbId, source: 'imdb' };
+    } catch { /* next source */ }
+
+    // 3) Free Cinemeta fallback
     try {
       const c = await callCinemeta(imdbId, media);
       if (c && c.imdbRating) {

@@ -20,7 +20,7 @@ function injectStyles() {
   const st = document.createElement('style'); st.id = 'plexcard-styles'; st.textContent = css; document.head.appendChild(st);
 }
 function fmtAgo(ts) { if (!ts) return ''; const s = Math.floor((Date.now() - ts) / 1000); if (s < 60) return 'just now'; if (s < 3600) return Math.floor(s / 60) + 'm ago'; if (s < 86400) return Math.floor(s / 3600) + 'h ago'; return Math.floor(s / 86400) + 'd ago'; }
-function libHtml(secs) { return (secs || []).map((s) => { const meta = s.type === 'show' ? `${s.total} series · ${s.episodes || 0} eps · ${s.percent}% matched` : `${s.total} movies · ${s.percent}% matched`; return `<div class="plex-lib"><div class="plex-lib-row"><span class="plex-lib-name">${s.type === 'show' ? '📺 ' : '🎬 '}${s.title}</span><span class="plex-lib-meta">${meta}</span></div><div class="plex-bar"><i style="width:${s.percent}%"></i></div></div>`; }).join(''); }
+function libHtml(secs) { return (secs || []).map((s) => { const meta = s.type === 'show' ? `${s.total} series · ${s.episodes || 0} eps · ${s.percent}% matched` : `${s.total} movies · ${s.percent}% matched`; return `<div class="plex-lib"><div class="plex-lib-row"><span class="plex-lib-name">${s.type === 'show' ? '' : ''}${s.title}</span><span class="plex-lib-meta">${meta}</span></div><div class="plex-bar"><i style="width:${s.percent}%"></i></div></div>`; }).join(''); }
 
 async function buildCard(grid) {
   injectStyles();
@@ -35,8 +35,8 @@ async function buildCard(grid) {
     const secs = d.sections || [];
     body.innerHTML = (secs.length ? libHtml(secs) : '<div class="row-sub">No movie/show libraries.</div>') + `<div class="plex-scanline">Last scanned ${fmtAgo(d.scannedAt)} · ${secs.reduce((a, s) => a + (s.matched || 0), 0)} matched titles</div>`;
     if (!card.querySelector('.plex-sync')) {
-      const btn = document.createElement('button'); btn.className = 'plex-sync'; btn.setAttribute('data-nav', ''); btn.innerHTML = '⟳ Sync now';
-      btn.onclick = async () => { btn.disabled = true; btn.innerHTML = '<span class="sp">⟳</span> Syncing Plex…'; try { const r = await fetch('/api/status/plex/sync', { method: 'POST', headers: authHeaders() }).then((x) => x.json()); if (r.ok) { paint(r.detail || await fetch('/api/status/plex', { headers: authHeaders() }).then((x) => x.json())); toastLite(r.recent ? r.message : 'Plex sync triggered'); } else toastLite(r.error || 'Sync failed'); } catch (e) { toastLite(e.message); } btn.disabled = false; btn.innerHTML = '⟳ Sync now'; if (!card.querySelector('.plex-sync')) body.appendChild(btn); };
+      const btn = document.createElement('button'); btn.className = 'plex-sync'; btn.setAttribute('data-nav', ''); btn.innerHTML = 'Sync now';
+      btn.onclick = async () => { btn.disabled = true; btn.innerHTML = '<span class="sp">⟳</span> Syncing Plex…'; try { const r = await fetch('/api/status/plex/sync', { method: 'POST', headers: authHeaders() }).then((x) => x.json()); if (r.ok) { paint(r.detail || await fetch('/api/status/plex', { headers: authHeaders() }).then((x) => x.json())); toastLite(r.recent ? r.message : 'Plex sync triggered'); } else toastLite(r.error || 'Sync failed'); } catch (e) { toastLite(e.message); } btn.disabled = false; btn.innerHTML = 'Sync now'; if (!card.querySelector('.plex-sync')) body.appendChild(btn); };
       body.appendChild(btn);
     }
   };

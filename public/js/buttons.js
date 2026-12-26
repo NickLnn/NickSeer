@@ -1,7 +1,8 @@
 // buttons.js — High-Definition YouTube Trailer & IMDb Action Badges.
-const YT_LOGO = `<svg width="22" height="16" viewBox="0 0 22 16" aria-label="YouTube" style="display:block"><rect width="22" height="16" rx="4" fill="#FF0000"/><path d="M9 4.5l5 3.5-5 3.5z" fill="#fff"/></svg>`;
+import { brandSvg } from './logos.js';
+const YT_LOGO = brandSvg('youtube', 16);
 
-const IMDB_LOGO = `<svg viewBox="0 0 40 20" width="34" height="17" style="display:block"><rect width="40" height="20" rx="3.5" fill="#F5C518"/><text x="3.5" y="15" font-family="'Arial Black',Impact,sans-serif" font-weight="900" font-size="13" fill="#000000" letter-spacing="-0.5">IMDb</text></svg>`;
+const IMDB_LOGO = brandSvg('imdb', 17);
 
 function styleGhost(btn) {
   btn.style.display = 'inline-flex';

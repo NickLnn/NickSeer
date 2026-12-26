@@ -2,9 +2,10 @@
 //   • IMDb rating shown FIRST with official vector IMDb logo + bold score + votes
 //   • TMDB rating shown SECOND next to it with official gradient TMDB badge
 
-const IMDB_SVG = `<svg viewBox="0 0 40 20" width="34" height="17" style="display:block;flex:0 0 auto"><rect width="40" height="20" rx="3.5" fill="#F5C518"/><text x="3.5" y="15" font-family="'Arial Black',Impact,sans-serif" font-weight="900" font-size="13" fill="#000000" letter-spacing="-0.5">IMDb</text></svg>`;
+import { brandSvg } from './logos.js';
+const IMDB_SVG = brandSvg('imdb', 17);
 
-const TMDB_SVG = `<svg viewBox="0 0 52 20" width="44" height="17" style="display:block;flex:0 0 auto"><defs><linearGradient id="tmdbB" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#90cea1"/><stop offset="0.5" stop-color="#3cbec9"/><stop offset="1" stop-color="#00b3e5"/></linearGradient></defs><rect width="52" height="20" rx="4.5" fill="url(#tmdbB)"/><text x="5" y="15" font-family="'Inter',Arial,sans-serif" font-weight="900" font-size="11" fill="#032541" letter-spacing="0.2">TMDB</text></svg>`;
+const TMDB_SVG = brandSvg('tmdb', 17);
 
 function pill(bg, border, inner) {
   return `<span class="dr-pill" style="display:inline-flex;align-items:center;gap:6px;background:${bg};border:1px solid ${border};border-radius:8px;padding:4px 10px;line-height:1">${inner}</span>`;

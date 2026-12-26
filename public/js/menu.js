@@ -1,3 +1,4 @@
+import { ICON } from './logos.js';
 import { escHTML } from './util.js';
 import { plexOAuthFlow } from './login-enhance.js';
 import { pushStatus, enablePush, disablePush } from './push-client.js';
@@ -63,18 +64,18 @@ async function build() {
     const browsing = me && me.role === 'admin' && prof && prof.name && prof.name !== 'Everyone' && prof.name.toLowerCase() !== me.username.toLowerCase() ? prof.name : '';
     const sub = me
       ? (me.actingAdmin ? `Viewing as this user · ${escHTML(me.actingAdmin)} (admin)`
-        : browsing ? `Browsing ${escHTML(browsing)} · 🛡️ Admin`
-        : me.role === 'admin' ? '🛡️ Admin' : 'Signed in')
+        : browsing ? `Browsing ${escHTML(browsing)} · Admin`
+        : me.role === 'admin' ? 'Admin' : 'Signed in')
       : (prof ? 'Profile' : 'Not signed in');
     pop.innerHTML = `
       <div class="pm-head"><div class="pm-av">${escHTML(initials(displayName))}</div><div><div class="pm-name">${escHTML(displayName)}</div><div class="pm-sub">${sub}</div></div></div>
       ${me && me.actingAdmin ? `<button class="pm-item plex" data-nav data-act="back" data-admin="${escHTML(me.actingAdmin)}"><span class="pm-ic">↩</span> Back to ${escHTML(me.actingAdmin)}</button>` : ''}
-      ${(!st.enabled || !me || me.role === 'admin') ? '<button class="pm-item" data-nav data-act="switch"><span class="pm-ic">👥</span> Switch profile</button>' : ''}
-      <button class="pm-item" data-nav data-act="settings"><span class="pm-ic">⚙</span> Settings</button>
-      ${pushLabel && !(me && me.actingAdmin) ? `<button class="pm-item" data-nav data-act="push" data-push="${push}"><span class="pm-ic">🔔</span> ${pushLabel}</button>` : ''}
-      ${pkCount >= 0 ? `<button class="pm-item" data-nav data-act="passkey" data-count="${pkCount}"><span class="pm-ic">🔑</span> ${pkCount ? `${passkeyLabel()} sign-in: On` : `Set up ${passkeyLabel()} sign-in`}</button>` : ''}
+      ${(!st.enabled || !me || me.role === 'admin') ? `<button class="pm-item" data-nav data-act="switch"><span class="pm-ic">${ICON.users}</span> Switch profile</button>` : ''}
+      <button class="pm-item" data-nav data-act="settings"><span class="pm-ic">${ICON.settings}</span> Settings</button>
+      ${pushLabel && !(me && me.actingAdmin) ? `<button class="pm-item" data-nav data-act="push" data-push="${push}"><span class="pm-ic">${ICON.bell}</span> ${pushLabel}</button>` : ''}
+      ${pkCount >= 0 ? `<button class="pm-item" data-nav data-act="passkey" data-count="${pkCount}"><span class="pm-ic">${ICON.key}</span> ${pkCount ? `${passkeyLabel()} sign-in: On` : `Set up ${passkeyLabel()} sign-in`}</button>` : ''}
       ${st.plexLogin ? '<button class="pm-item plex" data-nav data-act="plex"><span class="pm-ic">◐</span> Sign in with Plex</button>' : ''}
-      <button class="pm-item danger" data-nav data-act="logout"><span class="pm-ic">⎋</span> Log out</button>`;
+      <button class="pm-item danger" data-nav data-act="logout"><span class="pm-ic">${ICON.logout}</span> Log out</button>`;
     pop.querySelectorAll('[data-act]').forEach((b) => b.addEventListener('click', () => act(b.dataset.act, b)));
   };
   const toggle = async () => { if (pop.classList.contains('hidden')) { await render(); pop.classList.remove('hidden'); } else pop.classList.add('hidden'); };

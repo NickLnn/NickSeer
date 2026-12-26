@@ -422,6 +422,16 @@ await test('malformed tokens are rejected without throwing', () => {
     assert.equal(s.titles[0].name, 'Dune'); assert.equal(s.titles[0].plays, 3);
   });
 
+  await test('viewer place: only public addresses are looked up, once', async () => {
+    for (const ip of ['192.168.1.4', '10.8.0.6', '172.20.0.1', '100.64.1.1', '127.0.0.1', '::1', 'fe80::1', '', null, '1.2.3.999', 'x']) assert.equal(T.isPublicIp(ip), false, String(ip));
+    for (const ip of ['8.8.8.8', '172.32.0.1', '2a02:587::1']) assert.equal(T.isPublicIp(ip), true, ip);
+    let n = 0; const look = async () => { n += 1; return { city: 'Athens', region: 'Attica', country: 'Greece' }; };
+    assert.deepEqual(await Promise.all([T.placeOf('203.0.113.9', look), T.placeOf('203.0.113.9', look)]), ['Athens, Attica, Greece', 'Athens, Attica, Greece']);
+    assert.equal(await T.placeOf('192.168.1.4', look), ''); assert.equal(n, 1);
+    assert.equal(T.placeText({ city: 'Unknown', region: 'Unknown', country: 'Unknown' }), '');
+    assert.equal(T.placeText({ city: 'Singapore', region: null, country: 'Singapore' }), 'Singapore');
+    assert.equal(await T.placeOf('203.0.113.10', async () => { throw new Error('down'); }), '');
+  });
   await test('sessionDetail reads a saved play record (burned-in subtitles)', async () => {
     const d = T.sessionDetail({ video_codec: 'hevc', stream_video_codec: 'h264', stream_video_decision: 'transcode', subtitle_codec: 'pgs', stream_subtitle_decision: 'burn', subtitles: 1 });
     assert.equal(d.video.src.codec, 'HEVC'); assert.equal(d.video.out.codec, 'H264');
@@ -648,6 +658,33 @@ await test('malformed tokens are rejected without throwing', () => {
     // episodeCount (monitored-or-downloaded) equals the files
     assert.equal(out[5].have, 3); assert.equal(out[5].of, 8);
   });
+  await test('seasons: one still airing counts its whole length, not only what has aired', async () => {
+    const weekly = (status, total) => seasonStates({ numbers: [1], tmdbCounts: { 1: 8 }, sonarr: { status, seasons: [ss(1, true, 2, 2, total)] } })[1];
+    for (const total of [8, 2]) {   // Sonarr knows the whole season, or only what aired
+      const s = weekly('continuing', total);
+      assert.deepEqual([s.state, s.have, s.of, s.requestable], ['partial', 2, 8, false]);
+    }
+    const full = weekly('ended', 2);   // finished; the two sites count differently
+    assert.deepEqual([full.state, full.have, full.of], ['available', 2, 2]);
+  });
+  await test('imdb file: finds a score by id, whatever the order, and skips broken lines', async () => {
+    const { newTable, addLine, seal, find } = await import('../server/services/imdbdata.js');
+    const t = newTable();
+    for (const l of ['tconst\taverageRating\tnumVotes', 'tt0133093\t8.7\t2100000', 'tt35538033\t7.4\t207102', 'tt9999999\t10.0\t12', 'tt12\tx\t1', '']) addLine(t, l);
+    seal(t);
+    assert.equal(t.n, 3);
+    assert.deepEqual(find(t, 'tt35538033'), { rating: 7.4, votes: 207102 });
+    assert.deepEqual(find(t, 'tt9999999'), { rating: 10, votes: 12 });
+    assert.equal(find(t, 'tt0133093').rating, 8.7);
+    for (const bad of ['tt1', 'nm0133093', null, '']) assert.equal(find(t, bad), null);
+  });
+  await test('cache: a ttl function decides by value, so "nothing" can expire sooner', async () => {
+    const c = await import('../server/lib/cache.js');
+    const ttl = (v) => (v ? 60000 : 5);
+    await c.cached('t:yes', ttl, async () => 1); await c.cached('t:no', ttl, async () => null);
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(c.get('t:yes'), 1); assert.equal(c.get('t:no'), undefined);
+  });
   await test('seasons: a pending "all seasons" request covers every season', async () => {
     const out = seasonStates({ numbers: [1, 2], tmdbCounts: { 1: 5, 2: 5 }, pending: [[]] });
     assert.deepEqual([out[1].state, out[2].state], ['pending', 'pending']);
@@ -809,6 +846,158 @@ await test('malformed tokens are rejected without throwing', () => {
 
   srv.close(); Object.assign(arr, { qualityProfiles: saved.qp, rootFolders: saved.rf, diskSpace: saved.ds, tags: saved.tg }); globalThis.fetch = realFetch;
   update({ auth: { enabled: false, users: [] } });
+}
+
+// Plex watchlist requests (server/services/watchlist.js), against a fake Plex.
+{
+  const { load, setRequests, update } = await import('../server/config.js');
+  const wl = await import('../server/services/watchlist.js');
+  const arr = (await import('../server/services/arr.js')).default;
+  const plex = (await import('../server/services/plex.js')).default;
+  const tmdb = (await import('../server/services/tmdb.js')).default;
+  const saved = { set: arr.monitoredSet, cat: arr.monitoredCatalog, lib: plex.libraryMap, det: tmdb.details, find: tmdb.find, fetch: globalThis.fetch };
+  // key -> title. guid ids: tmdb = the number.
+  const T = (n, type = 'movie') => ({ key: 'k' + n, n, type, title: 'Title ' + n });
+  const lists = { uMaria: [T(1)], uKostas: [T(2)], uLeda: [] };
+  let mariaToken = true, tmdbDown = false, metaCalls = 0, kostasPrivate = false;
+  const guid = (t) => [{ id: 'imdb://tt' + t.n }, { id: 'tmdb://' + t.n }];
+  const J = (b, status = 200) => new Response(JSON.stringify(b), { status });
+  globalThis.fetch = async (u, o = {}) => {
+    const url = new URL(String(u)); const tok = o.headers?.['X-Plex-Token'];
+    if (url.host === 'plex.tv') return tok === 'owner' ? J({ uuid: 'uNick', username: 'nick' }) : tok === 'maria' && mariaToken ? J({ uuid: 'uMaria', username: 'maria_plex' }) : J({}, 401);
+    if (url.pathname.startsWith('/library/metadata/')) { metaCalls++; const t = Object.values(lists).flat().find((x) => x.key === url.pathname.split('/').pop()); return J({ MediaContainer: { Metadata: [{ Guid: guid(t) }] } }); }
+    if (url.pathname.endsWith('/watchlist/all')) {
+      if (!(tok === 'maria' && mariaToken)) return J({}, 401);
+      const s = Number(url.searchParams.get('X-Plex-Container-Start')), n = Number(url.searchParams.get('X-Plex-Container-Size'));
+      return J({ MediaContainer: { totalSize: lists.uMaria.length, Metadata: lists.uMaria.slice(s, s + n).map((t) => ({ ratingKey: t.key, title: t.title, type: t.type, Guid: guid(t) })) } });
+    }
+    if (url.host === 'community.plex.tv') {
+      const { query, variables: v } = JSON.parse(o.body);
+      if (query.includes('allFriendsV2')) return J({ data: { allFriendsV2: [['uMaria', 'maria_plex'], ['uKostas', 'kostas'], ['uLeda', 'leda_plex']].map(([id, username]) => ({ user: { id, username, displayName: '' } })) } });
+      if (v.uuid === 'uKostas' && kostasPrivate) return J({ data: { user: null } });
+      const from = Number(v.after || 0), all = lists[v.uuid];
+      return J({ data: { user: { watchlist: { nodes: all.slice(from, from + v.first).map((t) => ({ id: t.key, title: t.title, type: t.type.toUpperCase() })), pageInfo: { hasNextPage: from + v.first < all.length, endCursor: String(from + v.first) } } } } });
+    }
+    return J({});
+  };
+  arr.monitoredSet = async () => new Set(['50']);
+  // Series 777 in Sonarr has TVDB id 60; a different series has TMDB id 60.
+  arr.monitoredCatalog = async () => ({ set: ['60', '777'], titles: {}, slugs: { 'tvdb:60': 'x', 'tmdb:777': 'x' } });
+  plex.libraryMap = async () => ({ 'movie:40': { ratingKey: '1' } });
+  tmdb.details = async (m, id) => { if (tmdbDown) throw new Error('TMDB 503'); return { title: 'Title ' + id, poster_path: '/p.jpg', external_ids: m === 'tv' ? { tvdb_id: 9000 + id } : {} }; };
+  update({ auth: { enabled: true, approvals: false, users: [
+    { username: 'nick', role: 'admin', plexId: '1', plexToken: 'owner' }, { username: 'Maria', role: 'user', plexId: '2', plexToken: 'maria' }, { username: 'Kostas', role: 'user' }
+  ] }, services: { plex: { url: 'http://plex.invalid', token: 'owner' } } });
+  setRequests([]);
+  const reqs = () => load().requests;
+  const titles = () => reqs().map((r) => r.title);
+
+  await test('watchlist: off by default, and lists friends without the owner or any token', async () => {
+    const s = await wl.status();
+    assert.equal(s.enabled, false);
+    assert.deepEqual(s.people.map((p) => [p.name, p.account, p.method, p.on]), [['kostas', 'Kostas', 'friend', false], ['leda_plex', null, 'friend', false], ['Maria', 'Maria', 'own', false]]);
+    assert.equal(/"(owner|maria)"/.test(JSON.stringify(s)), false);
+  });
+  await test('watchlist: what is already on a list when a person is included is not requested', async () => {
+    wl.configure({ enabled: true, people: ['uMaria', 'uKostas'] }); await wl.run(); await wl.run();
+    assert.equal(reqs().length, 0);
+  });
+  await test('watchlist: a new title is queued under the right account, by both methods, even with approvals off', async () => {
+    lists.uMaria.unshift(T(3, 'show')); lists.uKostas.push(T(4)); lists.uLeda.push(T(5));
+    await wl.run();
+    const by = Object.fromEntries(reqs().map((r) => [r.title, r]));
+    assert.deepEqual(Object.keys(by).sort(), ['Title 3', 'Title 4']);   // Leda is not included
+    const [a, b] = [by['Title 3'], by['Title 4']];
+    assert.deepEqual([a.by, a.media, a.tmdbId, a.tvdbId, a.status, a.source, a.seasons], ['Maria', 'tv', 3, 9003, 'pending', 'watchlist', []]);
+    assert.deepEqual([b.by, b.media, b.status, b.byRole], ['Kostas', 'movie', 'pending', 'user']);
+    assert.ok(metaCalls === 1);
+    await wl.run(); assert.equal(reqs().length, 2);
+  });
+  await test('watchlist: skips titles in Plex, in Radarr / Sonarr, or already requested or declined', async () => {
+    setRequests([{ id: 'd', status: 'declined', media: 'movie', tmdbId: 30, title: 'Declined' }, { id: 'f', status: 'failed', media: 'movie', tmdbId: 31, title: 'Failed' }]);
+    lists.uMaria.push(T(30), T(31), T(40), T(50), T(777, 'show'), T(60, 'show'));
+    await wl.run();
+    // 31 only failed before, 60 only collides with another series' TVDB id.
+    assert.deepEqual(titles().filter((t) => t.startsWith('Title')).sort(), ['Title 31', 'Title 60']);
+  });
+  await test('watchlist: two people adding the same title make one request', async () => {
+    setRequests([]); lists.uMaria.push(T(70)); lists.uKostas.push(T(70)); await wl.run();
+    assert.deepEqual(titles(), ['Title 70']);
+  });
+  await test('watchlist: a title is tried again after TMDB was down', async () => {
+    setRequests([]); lists.uMaria.push(T(80)); tmdbDown = true; await wl.run(); assert.equal(reqs().length, 0);
+    tmdbDown = false; await wl.run(); assert.deepEqual(titles(), ['Title 80']);
+  });
+  await test('watchlist: an expired Plex sign-in falls back to the friend list, same person, no repeats', async () => {
+    setRequests([]); mariaToken = false; lists.uMaria.push(T(90)); await wl.run();
+    assert.deepEqual(reqs().map((r) => [r.title, r.by]), [['Title 90', 'Maria']]);
+  });
+  await test('watchlist: a private list is reported, and others are still checked', async () => {
+    setRequests([]); kostasPrivate = true; lists.uMaria.push(T(91)); await wl.run();
+    assert.deepEqual(titles(), ['Title 91']);
+    assert.match((await wl.status()).people.find((p) => p.id === 'uKostas').error, /private/);
+    kostasPrivate = false;
+  });
+  await test('watchlist: a flood of titles at once is remembered, not requested (also across pages)', async () => {
+    setRequests([]); for (let i = 0; i < 130; i++) lists.uKostas.push(T(1000 + i)); await wl.run(); await wl.run();
+    assert.equal(reqs().length, 0);
+    const k = (await wl.status()).people.find((p) => p.id === 'uKostas');
+    assert.equal(k.count, 133);
+    lists.uKostas.push(T(2000)); await wl.run(); assert.deepEqual(titles(), ['Title 2000']);
+  });
+  await test('watchlist: off and on again starts fresh; off means nothing is requested', async () => {
+    setRequests([]); wl.configure({ enabled: false, people: ['uMaria', 'uKostas'] }); lists.uMaria.push(T(95)); await wl.run();
+    wl.configure({ enabled: true, people: ['uMaria', 'uKostas'] }); await wl.run(); assert.equal(reqs().length, 0);
+    lists.uMaria.push(T(96)); await wl.run(); assert.deepEqual(titles(), ['Title 96']);
+  });
+  await test('watchlist: switched off in the middle of a check, nothing more is queued', async () => {
+    setRequests([]); lists.uMaria.push(T(97)); const real = plex.libraryMap;
+    plex.libraryMap = async () => { wl.configure({ enabled: false, people: ['uMaria'] }); return {}; };
+    await wl.run(); plex.libraryMap = real; assert.equal(reqs().length, 0);
+  });
+  await test('watchlist: the saved file holds no Plex token', async () => {
+    const raw = nodeFs.readFileSync(SCRATCH + '/watchlist.json', 'utf8');
+    assert.equal(/"(owner|maria)"/.test(raw), false);
+  });
+
+  Object.assign(arr, { monitoredSet: saved.set, monitoredCatalog: saved.cat }); plex.libraryMap = saved.lib; Object.assign(tmdb, { details: saved.det, find: saved.find }); globalThis.fetch = saved.fetch;
+  setRequests([]); update({ auth: { enabled: false, users: [] } });
+}
+
+// --- all-time box office rank ------------------------------------------------
+{
+  const bo = await import('../server/services/boxoffice.js');
+  const tmdb = (await import('../server/services/tmdb.js')).default;
+  const row = (n, id) => `<tr><td class="a-text-right mojo-header-column mojo-truncate mojo-field-type-rank">${n}</td><td class="a-text-left mojo-field-type-title"><a class="a-link-normal" href="/title/${id}/?ref_=x">Film</a></td><td class="mojo-field-type-money">$2,000</td><td class="mojo-field-type-money">$500</td></tr>`;
+  const page = (ids) => `<table class="a-bordered mojo-body-table"><tr><th>Rank</th></tr>${ids.map((id, i) => row(i + 1, id)).join('')}</table>`;
+  const ids = Array.from({ length: 25 }, (_, i) => 'tt' + (1000 + i));
+  await test('all-time rank: reads the top 20 in order; a changed page gives nothing', () => {
+    assert.deepEqual(bo.parseAllTime(page(ids)).map((f) => f.imdbId), ids.slice(0, 20));
+    assert.deepEqual(bo.parseAllTime(page(ids))[0], { imdbId: 'tt1000', title: 'Film', gross: 2000, domestic: 500 });
+    assert.deepEqual(bo.parseAllTime(page(ids.slice(0, 5))), []);
+    assert.deepEqual(bo.parseAllTime(`<table class="mojo-body-table">${row(2, 'tt1')}${row(1, 'tt2')}</table>`), []);
+    assert.deepEqual(bo.parseAllTime('<html></html>'), []);
+  });
+  await test('all-time rank: follows the chart, and keeps the last list while the site is down', async () => {
+    const saved = globalThis.fetch, warn = console.warn; let html = page(ids), calls = 0, down = false;
+    globalThis.fetch = async () => { calls++; if (down) throw new Error('down'); return { ok: true, text: async () => html }; };
+    console.warn = () => {};
+    const age = () => cache.set('boxoffice:alltime:v2', { ...cache.get('boxoffice:alltime:v2'), at: Date.now() - 13 * 3600e3 });
+    try {
+      cache.del('boxoffice:alltime:v2');
+      assert.equal(await bo.allTimeRank('tt1002', 1e6), null); assert.equal(calls, 0);
+      assert.equal(await bo.allTimeRank('tt1002', 2e9), 3);
+      assert.equal(await bo.allTimeRank('tt1021', 2e9), null); assert.equal(calls, 1);
+      html = page(['tt9', ...ids]); age();
+      assert.equal(await bo.allTimeRank('tt1002', 2e9), 4); assert.equal(calls, 2);
+      const real = tmdb.find; tmdb.find = async (id) => { if (id === 'tt1000') throw new Error('TMDB down'); return { movie_results: [{ id: Number(id.slice(2)), title: 'T ' + id, release_date: '2020-01-01' }] }; };
+      const top = await bo.allTimeTop(); tmdb.find = real; cache.delPrefix('boxoffice:film:');
+      assert.deepEqual(top.films.slice(0, 3).map((f) => [f.rank, f.id, f.title]), [[1, 9, 'T tt9'], [2, null, 'Film'], [3, 1001, 'T tt1001']]);
+      down = true; age();
+      assert.equal(await bo.allTimeRank('tt1002', 2e9), 4); assert.equal(calls, 3);
+      assert.equal(await bo.allTimeRank('tt1002', 2e9), 4); assert.equal(calls, 3);
+    } finally { globalThis.fetch = saved; console.warn = warn; cache.del('boxoffice:alltime:v2'); }
+  });
 }
 
 // --- report -----------------------------------------------------------------

@@ -55,6 +55,7 @@ export function clear() { store.clear(); inflight.clear(); }
 // value and recompute (then store the fresh one).
 // A computation already running for the key is shared — also by a forced
 // refresh, since it is producing a fresh value at this very moment anyway.
+// `ttl` may be a function of the value, e.g. to keep "nothing found" shorter.
 // A failure is not cached; every waiter gets the error and the next call
 // tries again.
 export async function cached(key, ttl, producer, force = false) {
@@ -68,7 +69,7 @@ export async function cached(key, ttl, producer, force = false) {
     try {
       const value = await producer();
       // Store only if nobody removed the key (del/delPrefix/clear) meanwhile.
-      if (inflight.get(key) === job) set(key, value, ttl);
+      if (inflight.get(key) === job) set(key, value, typeof ttl === 'function' ? ttl(value) : ttl);
       return value;
     } finally {
       if (inflight.get(key) === job) inflight.delete(key);

@@ -47,7 +47,7 @@ function storageHtml(st) {
   return `
     <div class="rq-label">Storage</div>
     <div class="rq-store">
-      <span class="rq-store-ic" aria-hidden="true">💾</span>
+      <span class="rq-store-ic" aria-hidden="true"></span>
       <div class="rq-store-main">
         <div class="rq-store-top"><span>${fmtBytes(st.free)} available</span>${st.total ? `<span>of ${fmtBytes(st.total)}</span>` : ''}</div>
         ${used !== null ? `<div class="rq-bar" role="img" aria-label="${used}% used"><i style="width:${used}%"></i></div>` : ''}

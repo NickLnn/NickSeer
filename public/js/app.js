@@ -25,7 +25,7 @@ export function applyCardStatus(cardEl, statusInfo) {
   } else if (statusInfo.status === 'requested') {
     cardEl.classList.add('has-status');
     const b = el('div', { class: 'card-status-badge requested' }, [
-      el('span', {}, '⏳'),
+      el('span', {}, ''),
       'Requested'
     ]);
     cardEl.appendChild(b);
@@ -125,9 +125,12 @@ document.addEventListener('click', (e) => {
 //     typing/paused (was causing an unwanted "jump" on desktop AND mobile).
 //     Focus into results now only happens on an intentional ArrowDown/Enter.
 import { toast, el, api, stars, authToken , escHTML, hasCache, prefetch, castTileHTML } from './util.js';
-import { openSettings } from './settings.js';
+import { openSettings, LOGOS } from './settings.js';
 import { setFocus } from './nav.js';
 import { simpleRequestHtml, wireSimpleRequest } from './reqquality.js';
+import { ICON, brandSvg } from './logos.js';
+import { renderTitlePage } from './titlepage.js';
+import { renderAllTime } from './alltime.js';
 // Overlay lifecycle lives in its own module — see the note in overlay.js for
 // why it must not be imported from app.js.
 import { closeAllOverlays, applyScrollLock, releaseScrollLock, anyOverlayOpen, enableSheetDrag, clearSheetDrag } from './overlay.js';
@@ -183,6 +186,7 @@ try {
 // indistinguishable at that size — and cuts the per-poster cost to
 // 342 x 513 x 4 = ~0.70MB, a 53% reduction.
 //
+window.applyCardStatus = applyCardStatus;
 // Applied HERE rather than at the dozen server-side URL builders on purpose:
 // this is the single point every card poster passes through, so hero
 // backdrops, modal artwork and the posters attached to Discord/Telegram
@@ -255,7 +259,16 @@ async function fetchBootstrap() {
   } catch {
     bootstrapData = null;
   }
+  applyLook();
   return bootstrapData;
+}
+// Settings › General › Design: look.css only applies under html.ns-look. Kept in
+// localStorage too, so index.html can set it before the first paint.
+function applyLook() {
+  const v = bootstrapData?.ui?.titlePage;
+  if (!v) return;
+  document.documentElement.classList.toggle('ns-look', v !== 'classic');
+  try { localStorage.setItem('ns_look', v); } catch { /* private mode */ }
 }
 
 export function invalidateBootstrap() { bootstrapData = null; }
@@ -408,7 +421,7 @@ async function chooseProfile(force = false) {
       <div class="profile-grid">
         ${list.map(avatar).join('')}
         <button class="profile-tile" data-nav data-id="" data-name="Everyone">
-          <span class="profile-face" style="background:linear-gradient(135deg,#1E88C7,#0f5687);border-color:rgba(58,166,224,0.4)">👥</span>
+          <span class="profile-face" style="background:linear-gradient(135deg,#1E88C7,#0f5687);border-color:rgba(58,166,224,0.4)">${ICON.users}</span>
           <span class="profile-name">Everyone</span>
         </button>
       </div>
@@ -588,7 +601,7 @@ function getInitialView() {
   return 'home';
 }
 
-document.addEventListener('settings:saved', () => { rowsCache = null; showView(currentView); });
+document.addEventListener('settings:saved', async () => { await fetchBootstrap(); rowsCache = null; showView(currentView); });
 document.getElementById('profileBtn')?.addEventListener('click', () => chooseProfile(true));
 document.getElementById('bottomProfileBtn')?.addEventListener('click', () => chooseProfile(true));
 document.getElementById('refreshBtn')?.addEventListener('click', async () => {
@@ -949,12 +962,12 @@ function renderMovieTabsHeader(activeTab, onSwitch) {
           class: 'seg-btn ' + (activeTab === 'discover' ? 'on' : ''),
           'data-nav': '',
           onclick: () => onSwitch('discover')
-        }, '🎬 Discover & Charts'),
+        }, 'Discover & Charts'),
         el('button', {
           class: 'seg-btn ' + (activeTab === 'collections' ? 'on' : ''),
           'data-nav': '',
           onclick: () => onSwitch('collections')
-        }, '📦 Collections')
+        }, 'Collections')
       ])
     ])
   ]);
@@ -1026,7 +1039,7 @@ async function renderCollectionsContent(container, force) {
     <div class="collections-view">
       <div class="collections-header">
         <div class="col-head-left">
-          <h2 class="col-main-title">📦 Movie Collections & Franchises</h2>
+          <h2 class="col-main-title">Movie Collections & Franchises</h2>
           <p class="col-main-sub">Complete your movie sagas — suggestions based on movies in your Plex library with missing sequels & prequels.</p>
         </div>
       </div>
@@ -1047,12 +1060,12 @@ async function renderCollectionsContent(container, force) {
   colBox.innerHTML = '';
 
   if (data.incomplete && data.incomplete.length) {
-    const row = createCollectionRowEl('⚡ Incomplete in Your Library', 'You own parts of these franchises — one click to complete the entire saga!', data.incomplete);
+    const row = createCollectionRowEl('Incomplete in Your Library', 'You own parts of these franchises — one click to complete the entire saga!', data.incomplete);
     if (row) colBox.appendChild(row);
   }
 
   if (data.popular && data.popular.length) {
-    const row = createCollectionRowEl('🔥 Popular Franchises & Sagas', 'Acclaimed movie collections and complete universes to binge.', data.popular);
+    const row = createCollectionRowEl('Popular Franchises & Sagas', 'Acclaimed movie collections and complete universes to binge.', data.popular);
     if (row) colBox.appendChild(row);
   }
 
@@ -1105,9 +1118,9 @@ function createCollectionCardEl(col) {
     badgeHtml = `<span class="col-badge complete">✓ In Library (${total}/${total})</span>`;
   } else if (isPartial) {
     if (unrequested === 0 && pending > 0) {
-      badgeHtml = `<span class="col-badge complete" style="background:rgba(245,197,24,0.88);color:#1a1500;box-shadow:0 2px 8px rgba(245,197,24,0.4);">⏳ ${owned}/${total} in Library · ${pending} Requested</span>`;
+      badgeHtml = `<span class="col-badge complete" style="background:rgba(245,197,24,0.88);color:#1a1500;box-shadow:0 2px 8px rgba(245,197,24,0.4);">${owned}/${total} in Library · ${pending} Requested</span>`;
     } else {
-      badgeHtml = `<span class="col-badge incomplete">⚡ ${owned}/${total} in Library · ${unrequested} Missing</span>`;
+      badgeHtml = `<span class="col-badge incomplete">${owned}/${total} in Library · ${unrequested} Missing</span>`;
     }
   } else {
     badgeHtml = `<span class="col-badge unowned">${total} Movies</span>`;
@@ -1209,7 +1222,7 @@ async function renderBoxOffice(force, seq) {
   app.innerHTML = '';
   const realBom = data.source === 'box-office-mojo';
   app.appendChild(el('div', { class: 'row-head' }, [
-    el('div', { class: 'row-title' }, '🏆 Box Office · Top 10'),
+    el('div', { class: 'row-title' }, 'Box Office · Top 10'),
     el('div', { class: 'row-sub' }, (data.weekOf ? `${data.weekOf}` : '') + (data.region ? ` · ${data.region}` : '') + ' · updates weekly')
   ]));
   if (data.error || !(data.items || []).length) { app.appendChild(emptyState('No box office data', data.error || 'Add your TMDB key in Settings.', true)); return; }
@@ -1218,7 +1231,7 @@ async function renderBoxOffice(force, seq) {
   const scroll = el('div', { class: 'row-scroll' });
   items.forEach((it, i) => scroll.appendChild(boxOfficeCard(it, i + 1)));
   app.appendChild(scroll);
-  app.appendChild(rowSub((realBom ? '💵 ' : 'ℹ️ ') + (data.note || '')));
+  app.appendChild(rowSub((realBom ? '' : '') + (data.note || '')));
   focusFirstCard();
 }
 function boxOfficeCard(it, rank) {
@@ -1239,7 +1252,7 @@ function boxOfficeCard(it, rank) {
   c.appendChild(el('div', { class: 'card-rank' }, String(rank)));
   if (it.weekend) c.appendChild(el('div', { class: 'card-badge', style: 'left:8px;right:auto;top:8px;background:rgba(53,208,127,.92);color:#03150b;font-size:12px' }, it.weekend));
   if (it.rating) c.appendChild(el('div', { class: 'card-badge' }, stars(it.rating)));
-  const totalLine = it.total ? `${it.total} ${it.totalKind === 'worldwide' ? '🌍 worldwide' : 'total'}` : (it.year || '');
+  const totalLine = it.total ? `${it.total} ${it.totalKind === 'worldwide' ? 'worldwide' : 'total'}` : (it.year || '');
   c.appendChild(el('div', { class: 'card-info' }, [el('div', { class: 'card-name' }, it.title), el('div', { class: 'card-year' }, [it.weeks ? `wk ${it.weeks} · ` : '', totalLine].join(''))]));
   return c;
 }
@@ -1321,14 +1334,14 @@ async function renderStatus() {
   if (s.gluetun) {
     const g = s.gluetun; const ok = !g.error && (g.vpn === 'running' || g.ip);
     const c = el('div', { class: 'status-card', 'data-nav': '', tabindex: '0' });
-    c.appendChild(el('div', { class: 'status-head' }, [el('span', { class: 'status-dot ' + (ok ? 'ok' : 'bad') }), el('span', { class: 'status-name' }, 'Gluetun VPN'), el('span', { class: 'status-sub' }, g.ip || '')]));
+    c.appendChild(el('div', { class: 'status-head' }, [el('span', { class: 'status-dot ' + (ok ? 'ok' : 'bad') }), el('span', { class: 'status-logo', html: LOGOS.gluetun || '' }), el('span', { class: 'status-name' }, 'Gluetun VPN'), el('span', { class: 'status-sub' }, g.ip || '')]));
     if (g.error) c.appendChild(el('div', { class: 'row-sub' }, g.error));
     else { c.appendChild(el('div', { class: 'vpn-line' }, [el('span', { class: 'vpn-pill' }, ok ? '✓ Protected' : '? Unknown'), el('span', {}, g.country ? `${g.city ? g.city + ', ' : ''}${g.country}` : 'VPN tunnel active')])); c.appendChild(el('div', { class: 'row-sub', style: 'margin-top:8px' }, 'All download traffic is routed through the VPN.')); }
     grid.appendChild(c);
   }
   if (s.sabnzbd) {
     const q = s.sabnzbd; const c = el('div', { class: 'status-card', 'data-nav': '', tabindex: '0' });
-    c.appendChild(el('div', { class: 'status-head' }, [el('span', { class: 'status-dot ' + (q.error ? 'bad' : 'ok') }), el('span', { class: 'status-name' }, 'SABnzbd'), el('span', { class: 'status-sub' }, q.error ? '' : `${q.count || 0} in queue`)]));
+    c.appendChild(el('div', { class: 'status-head' }, [el('span', { class: 'status-dot ' + (q.error ? 'bad' : 'ok') }), el('span', { class: 'status-logo', html: LOGOS.sabnzbd || '' }), el('span', { class: 'status-name' }, 'SABnzbd'), el('span', { class: 'status-sub' }, q.error ? '' : `${q.count || 0} in queue`)]));
     if (q.error) c.appendChild(el('div', { class: 'row-sub' }, q.error));
     else { c.appendChild(el('div', { class: 'speed-big' }, [document.createTextNode(q.totalSpeed || (q.speed ? q.speed + 'B/s' : '0 KB/s')), el('small', {}, 'total download speed')])); (q.slots || []).slice(0, 12).forEach((sl) => c.appendChild(downloadRow(sl.name, sl.percent, sl.timeLeft))); if (!(q.slots || []).length) c.appendChild(el('div', { class: 'row-sub' }, 'Idle — queue empty.')); }
     grid.appendChild(c);
@@ -1398,17 +1411,17 @@ function heroSlideshow(items) {
       it.rating ? el('span', { class: 'tmdb-star-val', style: 'color:var(--gold)' }, stars(it.rating)) : null,
       window.renderImdbInlineBadge ? window.renderImdbInlineBadge(it.imdbRating, it.imdbUrl, it.imdbVotes, it.id, it.media || 'movie', it.title, it.year) : null,
       it.weekend ? el('span', { class: 'vpn-pill' }, it.weekend + ' weekend') : null,
-      it.total ? el('span', { class: 'chip' }, `${it.total} ${it.totalKind === 'worldwide' ? '🌍' : ''}`) : null,
+      it.total ? el('span', { class: 'chip' }, `${it.total} ${it.totalKind === 'worldwide' ? 'worldwide' : ''}`) : null,
       el('span', { class: 'chip' }, it.media === 'tv' ? 'TV' : 'Movie')
     ]));
     if (it.overview) content.appendChild(el('p', { class: 'hero-overview' }, it.overview));
-    let heroReqBtn = el('button', { class: 'btn btn-accent', 'data-nav': '', onclick: () => openRequestModal(it) }, '＋  Request');
+    let heroReqBtn = el('button', { class: 'btn btn-accent', 'data-nav': '', onclick: () => openRequestModal(it) }, 'Request');
     if (window.mediaStatusCache && window.mediaStatusCache[it.id]) {
       const st = window.mediaStatusCache[it.id];
       if (st.status === 'in_library') {
         heroReqBtn = el('button', { class: 'btn btn-owned', 'data-nav': '', disabled: true, style: 'opacity:0.8;cursor:default;background:rgba(53,208,127,.18);color:#35d07f;border:1px solid rgba(53,208,127,.4)' }, '✔  In Library');
       } else if (st.status === 'requested') {
-        heroReqBtn = el('button', { class: 'btn btn-requested', 'data-nav': '', disabled: true, style: 'opacity:0.8;cursor:default;background:rgba(245,197,24,.18);color:#f5c518;border:1px solid rgba(245,197,24,.4)' }, '⏳  Requested');
+        heroReqBtn = el('button', { class: 'btn btn-requested', 'data-nav': '', disabled: true, style: 'opacity:0.8;cursor:default;background:rgba(245,197,24,.18);color:#f5c518;border:1px solid rgba(245,197,24,.4)' }, 'Requested');
       }
     }
     // Dots live IN THE FLOW between the overview and the buttons.
@@ -1420,7 +1433,7 @@ function heroSlideshow(items) {
     // Phones: dots in the flow above the buttons (see above). Desktop: they
     // join the arrows bottom-right as one control (‹ • • • ›) — see below.
     if (narrow) content.appendChild(dots);
-    content.appendChild(el('div', { class: 'hero-actions' }, [el('button', { class: 'btn btn-primary', 'data-nav': '', onclick: () => openDetail(it), onpointerdown: () => prefetchDetail(it) }, '▶  Trailer & Details'), heroReqBtn]));
+    content.appendChild(el('div', { class: 'hero-actions' }, [el('button', { class: 'btn btn-primary', 'data-nav': '', onclick: () => openDetail(it), onpointerdown: () => prefetchDetail(it) }, 'Trailer & Details'), heroReqBtn]));
     loadSlide(idx); loadSlide((idx + 1) % items.length); unloadFar(idx);
     // fixes.js pins an inline `opacity: 1` on whichever slide it first sees.
     // That slide then stayed visible underneath every other one whenever its
@@ -1539,7 +1552,7 @@ function card(item, rank) {
     let h = 0; for (const ch of String(item.title || '')) h = (h * 31 + ch.charCodeAt(0)) % 360;
     const tv = item.media === 'tv' || item.media === 'show';
     c.appendChild(el('div', { class: 'card-fallback card-fallback-art', style: `--fh:${h}` }, [
-      el('span', { class: 'cf-ico' }, tv ? '📺' : '🎬'),
+      el('span', { class: 'cf-ico' }, tv ? '' : ''),
       el('span', { class: 'cf-title' }, item.title || 'Untitled'),
       item.year ? el('span', { class: 'cf-year' }, String(item.year)) : null
     ]));
@@ -1582,7 +1595,9 @@ function modalBack() {
   const prev = modalTrail.pop();
   if (!prev) { closeModal(); return; }
   modalReturning = true; modalRestoreY = prev.y || 0;
-  (prev.kind === 'person' ? openPerson : prev.kind === 'films' ? openFilmography : openDetail)(prev.arg);
+  if (prev.kind === 'alltime') { openAllTime(prev.arg); return; }
+  if (prev.kind === 'collection') { window.openCollectionModal(prev.arg.id, prev.arg.name); return; }
+  (prev.kind === 'person' ? openPerson : openDetail)(prev.arg);
 }
 // Called wherever a sheet (re)builds its chrome.
 function modalBackBtn(cardEl) {
@@ -1614,8 +1629,34 @@ function sheetArt(o) {
 // Everything the card already carries, laid out exactly like the final sheet
 // (same hero box, same title/meta/overview classes) so hydration swaps content
 // in place instead of resizing the sheet.
+// Which movie / series page to draw: Settings › General (app.titlePage). The
+// new one lives in titlepage.js; 'classic' is the page below, kept complete so
+// the change can be undone with one switch.
+const classicTitlePage = () => bootstrapData?.ui?.titlePage === 'classic';
+const titleHelpers = {
+  openRequestModal: (i) => openRequestModal(i),
+  openPerson: (p) => openPerson(p),
+  openDetail: (i) => openDetail(i),
+  openAllTime: (from) => openAllTime(from),
+  tile: (m) => personTile(m),
+  isAdmin: () => !!(bootstrapData && (bootstrapData.isAdmin || !bootstrapData.auth?.enabled)),
+  normalize: (c, m) => normalize(c, m),
+  railWithArrows: (n) => railWithArrows(n),
+  sheetArt: (o) => sheetArt(o),
+  SONARR_LOGO
+};
+// The collection window is a sheet like the others: Back returns to the film it
+// was opened from (collections.js calls this).
+window.nsSheet = { enter: modalEnter, back: modalBackBtn, close: () => closeModal(), settle: modalSettle, isTop: (kind, id) => !!modalNow && modalNow.kind === kind && String(modalNow.arg?.id) === String(id) };
 function renderDetailShell(cardEl, item, media) {
   cardEl.innerHTML = '';
+  if (!classicTitlePage()) {
+    cardEl.appendChild(el('button', { class: 'modal-close', 'data-nav': '', 'aria-label': 'Close', onclick: closeModal }, '✕'));
+    modalBackBtn(cardEl);
+    renderTitlePage(cardEl, { id: item.id, media, title: item.title, year: item.year, rating: item.rating, overview: item.overview, poster: item.poster, backdrop: item.backdrop }, item, titleHelpers, { loading: true });
+    cardEl.scrollTop = 0;
+    return;
+  }
   cardEl.appendChild(el('button', { class: 'modal-close', 'data-nav': '', onclick: closeModal }, '✕'));
   modalBackBtn(cardEl);
   const hero = el('div', { class: 'modal-video modal-shell-hero' });
@@ -1631,7 +1672,7 @@ function renderDetailShell(cardEl, item, media) {
       el('span', { class: 'shell-bar', style: 'width:64px' }),
       el('span', { class: 'shell-bar', style: 'width:52px' })
     ]),
-    item.why ? el('div', { class: 'why-chip', style: 'position:static;display:inline-block;margin-bottom:12px' }, '✨ ' + item.why) : null,
+    item.why ? el('div', { class: 'why-chip', style: 'position:static;display:inline-block;margin-bottom:12px' }, '' + item.why) : null,
     item.overview
       ? el('p', { class: 'modal-overview' }, item.overview)
       : el('div', { class: 'modal-overview' }, [el('span', { class: 'shell-bar shell-line' }), el('span', { class: 'shell-bar shell-line' }), el('span', { class: 'shell-bar shell-line', style: 'width:62%' })]),
@@ -1640,6 +1681,22 @@ function renderDetailShell(cardEl, item, media) {
   cardEl.scrollTop = 0;
 }
 window.openDetail = openDetail;
+// Top 20 of all time, from the rank beside a movie's revenue (alltime.js).
+async function openAllTime(from = {}) {
+  const modal = document.getElementById('modal'); const cardEl = document.getElementById('modalCard');
+  modalEnter('alltime', { id: 'top20', label: 'Top 20', from: from.from || from });
+  modal.classList.remove('hidden');
+  applyScrollLock();
+  clearSheetDrag(cardEl);
+  enableSheetDrag(cardEl, modalBack);
+  document.getElementById('modalBackdrop').onclick = closeModal;
+  const seq = ++detailSeq;
+  cardEl.innerHTML = '';
+  cardEl.scrollTop = 0;
+  cardEl.appendChild(el('button', { class: 'modal-close', 'data-nav': '', 'aria-label': 'Close', onclick: closeModal }, '✕'));
+  modalBackBtn(cardEl);
+  if (await renderAllTime(cardEl, from.from || from, titleHelpers) && seq === detailSeq) modalSettle(cardEl);
+}
 // live.js draws its cast with the same tiles and needs the same rail + person modal.
 window.openPerson = (p) => openPerson(p);
 window.railWithArrows = (scrollEl) => railWithArrows(scrollEl);
@@ -1677,6 +1734,14 @@ export async function openDetail(item) {
   }
 
   setAmbient(d.backdrop);
+  if (!classicTitlePage()) {
+    cardEl.innerHTML = '';
+    cardEl.appendChild(el('button', { class: 'modal-close', 'data-nav': '', 'aria-label': 'Close', onclick: closeModal }, '✕'));
+    modalBackBtn(cardEl);
+    renderTitlePage(cardEl, { ...d, media }, item, { ...titleHelpers, resolveCountries, resolveLanguage });
+    modalSettle(cardEl);
+    return;
+  }
   const media_label = media === 'tv' ? 'TV' : 'Movie';
   cardEl.innerHTML = '';
   cardEl.appendChild(el('button', { class: 'modal-close', 'data-nav': '', onclick: closeModal }, '✕'));
@@ -1706,7 +1771,7 @@ export async function openDetail(item) {
         target: '_blank',
         rel: 'noopener noreferrer'
       }, [
-        el('span', { class: 'own-tick' }, '▶'),
+        el('span', { class: 'own-tick' }, ''),
         'Open in',
         el('span', { class: 'open-logo', 'aria-label': 'Plex', html: PLEX_LOGO }),
         el('span', { class: 'lib-ext-icon', style: 'font-size:11px;opacity:0.85;margin-left:3px;' }, '↗')
@@ -1772,13 +1837,13 @@ export async function openDetail(item) {
         ? el('button', { class: 'btn btn-owned', 'data-nav': '', title: 'Show files, audio tracks and subtitles', style: 'cursor:pointer;background:rgba(53,208,127,.18);color:#35d07f;border:1px solid rgba(53,208,127,.4)', onclick: () => window.openLibraryInfo && window.openLibraryInfo({ key: libKey, media, title: d.title, year: d.year, poster: d.poster, backdrop: d.backdrop }) }, [el('span',{},'✔'), '  In Library', el('span', { style: 'margin-left:8px;font-size:12px;opacity:.85' }, 'ⓘ')])
         : el('button', { class: 'btn btn-owned', 'data-nav': '', disabled: true, style: 'opacity:0.8;cursor:default;background:rgba(53,208,127,.18);color:#35d07f;border:1px solid rgba(53,208,127,.4)' }, [el('span',{},'✔'), '  In Library']);
     } else if (d.isRequested) {
-      reqBtn = el('button', { class: 'btn btn-requested', 'data-nav': '', disabled: true, style: 'opacity:0.85;cursor:default;background:rgba(245,197,24,.18);color:#f5c518;border:1px solid rgba(245,197,24,.45)' }, [el('span',{},'⏳'), '  Requested']);
+      reqBtn = el('button', { class: 'btn btn-requested', 'data-nav': '', disabled: true, style: 'opacity:0.85;cursor:default;background:rgba(245,197,24,.18);color:#f5c518;border:1px solid rgba(245,197,24,.45)' }, [el('span',{},''), '  Requested']);
     } else {
-      reqBtn = el('button', { class: 'btn btn-accent', 'data-nav': '', onclick: () => openRequestModal({ ...item, media, title: d.title, backdrop: d.backdrop }) }, '＋  Request');
+      reqBtn = el('button', { class: 'btn btn-accent', 'data-nav': '', onclick: () => openRequestModal({ ...item, media, title: d.title, backdrop: d.backdrop }) }, 'Request');
     }
     const actions = el('div', { class: 'modal-actions' }, [
       reqBtn,
-    d.trailerKey ? el('a', { class: 'btn btn-ghost', 'data-nav': '', href: `https://www.youtube.com/watch?v=${d.trailerKey}`, target: '_blank' }, '▶  YouTube') : null,
+    d.trailerKey ? el('a', { class: 'btn btn-ghost', 'data-nav': '', href: `https://www.youtube.com/watch?v=${d.trailerKey}`, target: '_blank' }, 'YouTube') : null,
     d.imdbUrl ? el('a', { class: 'btn btn-imdb', 'data-nav': '', href: d.imdbUrl, target: '_blank', rel: 'noopener' }, 'IMDb ↗') : null,
     shareBtn({ title: d.title || item.title, year: d.year || item.year, url: d.imdbUrl || `https://www.themoviedb.org/${media === 'tv' ? 'tv' : 'movie'}/${item.id}` })
   ]);
@@ -1791,7 +1856,7 @@ export async function openDetail(item) {
         if (window.openCollectionModal) window.openCollectionModal(d.collection.id);
       }
     }, [
-      el('span', { class: 'mcol-icon' }, '🎬'),
+      el('span', { class: 'mcol-icon' }, ''),
       el('span', { class: 'mcol-text' }, ['Part of ', el('b', {}, d.collection.name)]),
       el('span', { class: 'mcol-arrow' }, 'View Franchise →')
     ]);
@@ -1909,7 +1974,7 @@ function renderMetadataBlock(d, media) {
   // 3. Revenue (movies only or if revenue > 0)
   if (media !== 'tv') {
     const revFormatted = (!d.revenue || d.revenue <= 0) ? '—' : new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(d.revenue);
-    rows.push(makeRow('Revenue', revFormatted));
+    rows.push(makeRow('Revenue', d.revenueRank ? el('div', { class: 'overseerr-meta-value tp-rev' }, [el('span', {}, revFormatted), el('button', { class: 'tp-rank', type: 'button', 'data-nav': '', title: 'Show the top 20 of all time', onclick: () => openAllTime({ id: d.id }) }, `#${Number(d.revenueRank)}`)]) : revFormatted));
   } else if (d.revenue && d.revenue > 0) {
     const revFormatted = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(d.revenue);
     rows.push(makeRow('Revenue', revFormatted));
@@ -1966,7 +2031,7 @@ function renderMetadataBlock(d, media) {
     d.tagline ? el('div', { class: 'modal-tagline' }, d.tagline) : null,
     meta,
     colChip,
-    item.why ? el('div', { class: 'why-chip', style: 'position:static;display:inline-block;margin-bottom:12px' }, '✨ ' + item.why) : null,
+    item.why ? el('div', { class: 'why-chip', style: 'position:static;display:inline-block;margin-bottom:12px' }, '' + item.why) : null,
     el('p', { class: 'modal-overview' }, d.overview || 'No description available.'),
     actions,
     renderMetadataBlock(d, media)
@@ -1991,86 +2056,50 @@ function renderMetadataBlock(d, media) {
   cardEl.appendChild(body); modalSettle(cardEl);
 }
 // ---------- person sheet ----------
-// Rebuilt 2026-11-13. Sections, in order: header (portrait, facts, stats),
-// biography (collapsed, "Read more"), In your library, Known for, Coming up,
-// Behind the camera / Also appears in, Filmography (filterable list).
-// The data shaping (what counts as "known for") is server-side, in
+// Rebuilt 2026-12-26: photo and facts in a side column, every title in one
+// poster grid with tabs (Known for, In library, All, Films, Series, Coming up,
+// Behind the camera). The tabs replaced the poster rails and the separate
+// filmography window. What goes in each list is decided on the server, in
 // server/services/personview.js.
 const PS_DEPT = { Acting: 'Actor', Directing: 'Director', Writing: 'Writer', Production: 'Producer', Sound: 'Composer', Camera: 'Cinematographer', Editing: 'Editor', Creator: 'Creator' };
-function psDate(iso) {
+function psDate(iso, month = 'long') {
   if (!iso) return '';
-  try { return new Date(iso + 'T12:00:00').toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' }); } catch { return iso; }
+  try { return new Date(iso + 'T12:00:00').toLocaleDateString(undefined, { day: 'numeric', month, year: 'numeric' }); } catch { return iso; }
 }
-// Poster tile for the rails: the standard card (so ratings and the In library /
-// Requested badge behave exactly as everywhere else) with the role underneath.
-function personCard(m) {
-  // The card reads this cache when it is built — one badge, in one place. The
-  // old version added a second "In library" badge of its own at top-left,
-  // which sat underneath the rating chip.
+const PL_CHECK = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4.5"/></svg>';
+// One title. The poster is the standard card, so opening it, prefetching and
+// the library / requested status work as everywhere else; its overlays are
+// hidden and shown as text underneath instead. Which of "In library",
+// "Requested" and the Request button shows is decided in CSS from the card's
+// status, because that can arrive (or change, after a request) later.
+function personTile(m) {
   if (m.owned && !window.mediaStatusCache[m.id]) window.mediaStatusCache[m.id] = { status: 'in_library', label: 'In library' };
-  const c = card(m);
-  const st = window.mediaStatusCache[m.id];
-  if (!m.owned && !(st && (st.status === 'requested' || st.status === 'in_library'))) {
-    c.appendChild(el('button', { class: 'ps-add', 'data-nav': '', title: 'Request', 'aria-label': `Request ${m.title}`, onclick: (e) => { e.stopPropagation(); openRequestModal(m); } }, '＋'));
-  }
-  const sub = m.role || m.job || (m.character ? `as ${m.character}` : '');
+  const role = String(m.role || m.job || m.character || '').replace(/^as /, '');
   const eps = m.media === 'tv' && m.episodes > 1 ? `${m.episodes} episodes` : '';
-  return el('div', { class: 'ps-item' }, [
-    c,
-    el('div', { class: 'ps-item-t' }, m.title + (m.year && !m.when ? ` (${m.year})` : '')),
-    m.when ? el('div', { class: 'ps-item-d' }, m.when) : null,
-    sub || eps ? el('div', { class: 'ps-item-s' }, [sub, eps].filter(Boolean).join(' · ')) : null
+  const sub = [m.when || m.year, role, eps].filter(Boolean).join(', ');
+  return el('div', { class: 'pl-it', 'data-rid': String(m.id) }, [
+    card(m),
+    el('div', { class: 'pl-t', title: m.title }, m.title),
+    el('div', { class: 'pl-s', title: sub }, sub),
+    el('div', { class: 'pl-f' }, [
+      el('span', { class: 'pl-own', html: PL_CHECK + 'In library' }),
+      el('span', { class: 'pl-asked' }, 'Requested'),
+      el('button', { class: 'pl-req', 'data-nav': '', 'aria-label': `Request ${m.title}`, onclick: () => openRequestModal(m) }, 'Request'),
+      el('span', { class: 'pl-r' })
+    ])
   ]);
 }
-// Titles with no release date yet. Most have no poster, so this is a compact
-// list, not a row of blank tiles.
-function psAnnounced(list) {
-  const wrap = el('div', { class: 'ps-ann' });
-  list.forEach((f) => {
-    const r = el('div', { class: 'ps-ann-i', tabindex: '0', 'data-nav': '', role: 'button', onclick: () => openDetail(f), onpointerdown: () => prefetchDetail(f) }, [
-      f.poster ? el('img', { class: 'ps-ann-p', src: tmdbSized(f.poster, 'w92'), loading: 'lazy', decoding: 'async', alt: '' }) : el('span', { class: 'ps-ann-p ph', 'aria-hidden': 'true' }, f.media === 'tv' ? '📺' : '🎬'),
-      el('span', { class: 'ps-ann-t' }, [el('b', {}, f.title), el('i', {}, [f.media === 'tv' ? 'Series' : 'Film', f.role].filter(Boolean).join(' · '))]),
-      el('button', { class: 'ps-ann-add', 'data-nav': '', title: 'Request', 'aria-label': `Request ${f.title}`, onclick: (e) => { e.stopPropagation(); openRequestModal(f); } }, '＋')
-    ]);
-    r.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target === r) openDetail(f); });
-    wrap.appendChild(r);
-  });
-  return wrap;
-}
-function psSection(title, count, node, hint) {
-  return el('section', { class: 'ps-sec' }, [
-    el('div', { class: 'ps-sec-h' }, [el('h3', {}, title), count != null ? el('span', { class: 'ps-sec-n' }, String(count)) : null, hint ? el('span', { class: 'ps-sec-hint' }, hint) : null]),
-    node
-  ]);
-}
-function psRail(items) {
-  const row = el('div', { class: 'cast-row ps-rail' });
-  items.forEach((m) => row.appendChild(personCard(m)));
-  return railWithArrows(row);
-}
-// Poster tile used by the filmography window and its preview on the person sheet.
-function filmCard(f) {
-  if (f.owned && !window.mediaStatusCache[f.id]) window.mediaStatusCache[f.id] = { status: 'in_library', label: 'In library' };
-  const c = card(f);
-  if (!f.owned) c.appendChild(el('button', { class: 'ps-add', 'data-nav': '', title: 'Request', 'aria-label': `Request ${f.title}`, onclick: (e) => { e.stopPropagation(); openRequestModal(f); } }, '＋'));
-  const eps = f.media === 'tv' && f.episodes > 1 ? `${f.episodes} episodes` : '';
-  return el('div', { class: 'ps-item' }, [
-    c,
-    el('div', { class: 'ps-item-t' }, f.title),
-    el('div', { class: 'ps-item-s' }, [f.year, f.role, eps].filter(Boolean).join(' · '))
-  ]);
-}
-// The score a title is sorted by: IMDb when it is known (that is the number on
-// the poster), TMDB's otherwise. null = unrated, always sorted last.
+// The score a title is sorted by: IMDb when it is known (that is the number
+// shown), TMDB's otherwise. null = unrated, always sorted last.
 function filmScore(f) {
   const imdb = window.imdbRatingFor ? window.imdbRatingFor(f.id) : null;
   if (imdb != null) return Number(imdb);
   return f.rating ? Number(f.rating) : null;
 }
-const PF_SORTS = [
-  ['new', 'Newest'], ['old', 'Oldest'], ['top', 'Top rated'], ['low', 'Lowest rated'], ['az', 'A–Z']
+const PL_SORTS = [
+  ['new', 'Newest'], ['old', 'Oldest'], ['pop', 'Most popular'], ['top', 'Top rated'], ['low', 'Lowest rated'], ['az', 'A–Z']
 ];
-function pfCompare(mode) {
+function plCompare(mode) {
   const date = (f) => f.date || '';
   const byScore = (dir) => (a, b) => {
     const x = filmScore(a), y = filmScore(b);
@@ -2081,81 +2110,9 @@ function pfCompare(mode) {
   if (mode === 'old') return (a, b) => (date(a) || '9999').localeCompare(date(b) || '9999');   // undated last
   if (mode === 'top') return byScore(1);
   if (mode === 'low') return byScore(-1);
+  if (mode === 'pop') return (a, b) => (b.popularity || 0) - (a.popularity || 0);
   if (mode === 'az') return (a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: 'base' });
-  return (a, b) => (date(b) || '9999').localeCompare(date(a) || '9999');                        // newest, undated (announced) first
-}
-// ---------- filmography window ----------
-// Its own sheet (kind 'films' in the sheet history): every title as a poster,
-// filter by kind / in library, sort by year, rating or title.
-async function openFilmography(arg) {
-  const modal = document.getElementById('modal'); const cardEl = document.getElementById('modalCard');
-  modalEnter('films', arg);
-  modal.classList.remove('hidden');
-  applyScrollLock();
-  clearSheetDrag(cardEl);
-  enableSheetDrag(cardEl, modalBack);
-  document.getElementById('modalBackdrop').onclick = closeModal;
-  ++detailSeq;                                       // cancels a title/person load still in flight
-  const list = arg.filmography || [];
-  // The view survives going into a title and coming back.
-  const state = arg.state || (arg.state = { filter: 'all', sort: 'new' });
-
-  cardEl.innerHTML = '';
-  cardEl.appendChild(el('button', { class: 'modal-close', 'data-nav': '', onclick: closeModal }, '✕'));
-  modalBackBtn(cardEl);
-
-  const grid = el('div', { class: 'pf-grid' });
-  const cells = new Map(list.map((f) => [f, filmCard(f)]));
-  const count = el('span', { class: 'pf-count' });
-  const note = el('span', { class: 'pf-note' });
-  const empty = el('div', { class: 'ps-empty hidden' }, 'Nothing in this list.');
-  const chip = (group, key, label, n) => el('button', { class: 'ps-chip', 'data-nav': '', 'data-g': group, 'data-k': key, onclick: () => { state[group] = key; paint(); } }, n != null ? [label, el('span', {}, String(n))] : label);
-  const filters = el('div', { class: 'ps-chips' });
-  [['all', 'All', list.length], ['movie', 'Films', list.filter((f) => f.media === 'movie').length], ['tv', 'Series', list.filter((f) => f.media === 'tv').length], ['owned', 'In library', list.filter((f) => f.owned).length]]
-    .forEach(([k, label, n]) => { if (k === 'all' || n) filters.appendChild(chip('filter', k, label, n)); });
-  const sorts = el('div', { class: 'ps-chips pf-sorts' }, [el('span', { class: 'pf-sort-l' }, 'Sort')]);
-  PF_SORTS.forEach(([k, label]) => sorts.appendChild(chip('sort', k, label)));
-
-  let ratingsReady = false;
-  function paint() {
-    const keep = (f) => state.filter === 'all' || (state.filter === 'owned' ? f.owned : f.media === state.filter);
-    const shown = list.filter(keep).sort(pfCompare(state.sort));
-    // Re-order the existing tiles rather than rebuilding them, so posters that
-    // have already loaded are not fetched or faded in again.
-    const frag = document.createDocumentFragment();
-    shown.forEach((f) => frag.appendChild(cells.get(f)));
-    grid.replaceChildren(frag);
-    empty.classList.toggle('hidden', shown.length > 0);
-    count.textContent = shown.length === list.length ? `${list.length} titles` : `${shown.length} of ${list.length}`;
-    const byRating = state.sort === 'top' || state.sort === 'low';
-    note.textContent = byRating && !ratingsReady ? 'Loading IMDb ratings…' : '';
-    cardEl.querySelectorAll('.ps-chip').forEach((b) => { const on = state[b.dataset.g] === b.dataset.k; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); });
-  }
-
-  cardEl.appendChild(el('div', { class: 'ps pf' }, [
-    el('header', { class: 'pf-head' }, [
-      arg.photo ? el('img', { class: 'pf-photo', src: arg.photo, alt: '' }) : null,
-      el('div', { class: 'pf-id' }, [el('div', { class: 'ps-kick' }, 'Filmography'), el('h2', { class: 'pf-name' }, arg.name || ''), count])
-    ]),
-    el('div', { class: 'pf-bar' }, [filters, sorts, note]),
-    el('div', { class: 'ps-body pf-body' }, [grid, empty])
-  ]));
-  paint();
-  modalSettle(cardEl);
-
-  // Ratings for every released title, asked for up front in the background —
-  // not as each poster scrolls into view — so they are there when you get to
-  // them and a rating sort has the real IMDb numbers to work with.
-  const today = new Date().toISOString().slice(0, 10);
-  const rated = list.filter((f) => f.date && f.date <= today);
-  if (window.imdbPrefetch && rated.length) {
-    const mine = detailSeq;
-    await Promise.race([window.imdbPrefetch(rated), new Promise((r) => setTimeout(r, 12000))]);
-    ratingsReady = true;
-    if (mine !== detailSeq || !cardEl.contains(grid)) return;       // the sheet has moved on
-    // Only re-order under the reader if they asked for a rating order.
-    if (state.sort === 'top' || state.sort === 'low') paint(); else note.textContent = '';
-  } else ratingsReady = true;
+  return (a, b) => (date(b) || '9999').localeCompare(date(a) || '9999');                        // newest first
 }
 async function openPerson(person) {
   const modal = document.getElementById('modal'); const cardEl = document.getElementById('modalCard');
@@ -2165,93 +2122,134 @@ async function openPerson(person) {
   clearSheetDrag(cardEl);
   enableSheetDrag(cardEl, modalBack);
   document.getElementById('modalBackdrop').onclick = closeModal;
-  // Shell first: the name (and photo, when the tile had one) are already known,
-  // so the sheet opens at its final shape instead of a bare "Loading…".
+  // Shell first: the name is already known, so the sheet opens at its final
+  // shape instead of a bare "Loading…".
   cardEl.innerHTML = '';
   cardEl.appendChild(el('button', { class: 'modal-close', 'data-nav': '', onclick: closeModal }, '✕'));
   modalBackBtn(cardEl);
-  cardEl.appendChild(el('div', { class: 'ps ps-loading' }, [
-    el('header', { class: 'ps-hero' }, [el('div', { class: 'ps-hero-in' }, [
-      el('div', { class: 'ps-photo ph' }, '👤'),
-      el('div', { class: 'ps-id' }, [el('h2', { class: 'ps-name' }, person.name || ' '), el('div', { class: 'shell-bar', style: 'width:52%;height:14px;margin-top:10px' }), el('div', { class: 'shell-bar', style: 'width:70%;height:34px;margin-top:16px' })])
+  const bar = (w, h, mt = 0) => el('div', { class: 'shell-bar', style: `width:${w};height:${h}px;margin-top:${mt}px` });
+  cardEl.appendChild(el('div', { class: 'pl pl-loading' }, [
+    el('aside', { class: 'pl-side' }, [el('div', { class: 'pl-side-in' }, [
+      el('div', { class: 'pl-photo ph' }), el('div', { class: 'pl-id' }, [el('h2', { class: 'pl-name' }, person.name || ' '), bar('40%', 14, 8)])
     ])]),
-    el('div', { class: 'ps-body' }, [el('div', { class: 'shell-bar', style: 'width:100%;height:64px' }), el('div', { class: 'shell-bar', style: 'width:34%;height:16px;margin-top:26px' }), el('div', { class: 'shell-bar', style: 'width:100%;height:210px;margin-top:12px' })])
+    el('div', { class: 'pl-main' }, [bar('70%', 32), el('div', { class: 'pl-grid', style: 'margin-top:22px' }, Array.from({ length: 10 }, () => el('div', { class: 'shell-bar pl-ghost' })))])
   ]));
   const seq = ++detailSeq;
   const p = await api('/api/discover/person/' + person.id);
   if (seq !== detailSeq) return;                      // another sheet was opened meanwhile
-  if (!p || p.error) { cardEl.querySelector('.ps')?.remove(); cardEl.appendChild(el('div', { style: 'padding:48px 32px' }, (p && p.error) || 'Could not load this person.')); return; }
+  if (!p || p.error) { cardEl.querySelector('.pl')?.remove(); cardEl.appendChild(el('div', { style: 'padding:48px 32px' }, (p && p.error) || 'Could not load this person.')); return; }
 
+  // ---- side column: photo, facts, biography
   const counts = p.counts || {};
-  const first = (p.name || '').split(' ')[0];
-  const lead = p.primary === 'crew';
-  const facts = [];
-  if (p.birthday) facts.push(p.deathday ? `${psDate(p.birthday)} – ${psDate(p.deathday)}${p.age != null ? ` (aged ${p.age})` : ''}` : `Born ${psDate(p.birthday)}${p.age != null ? ` · age ${p.age}` : ''}`);
-  if (p.place) facts.push(p.place);
-
-  const stat = (n, label, hl) => el('div', { class: 'ps-stat' + (hl ? ' hl' : '') }, [el('b', {}, String(n)), el('span', {}, label)]);
-  const stats = el('div', { class: 'ps-stats' }, [
-    stat(counts.library || 0, 'In your library', (counts.library || 0) > 0),
-    counts.movies ? stat(counts.movies, counts.movies === 1 ? 'Film' : 'Films') : null,
-    counts.series ? stat(counts.series, 'Series') : null,
-    ((p.upcoming || []).length + (p.announced || []).length) ? stat((p.upcoming || []).length + (p.announced || []).length, 'Coming up') : null,
-    p.imdbUrl ? el('a', { class: 'btn btn-imdb ps-imdb', 'data-nav': '', href: p.imdbUrl, target: '_blank', rel: 'noopener' }, 'IMDb ↗') : null
+  const soon = [...(p.upcoming || []).map((m) => ({ ...m, when: psDate(m.date, 'short') })), ...(p.announced || []).map((m) => ({ ...m, when: 'No date yet' }))];
+  const facts = el('dl', { class: 'pl-facts' });
+  const fact = (k, v) => { if (v) { facts.appendChild(el('dt', {}, k)); facts.appendChild(el('dd', {}, v)); } };
+  const age = p.age != null ? ` (${p.age})` : '';
+  fact('Born', p.birthday ? psDate(p.birthday) + (p.deathday ? '' : age) : '');
+  fact('Died', p.deathday ? psDate(p.deathday) + age : '');
+  fact('From', p.place);
+  fact('Library', `${counts.library || 0} of ${(p.filmography || []).length + soon.length} titles`);
+  if (p.imdbUrl) fact('Links', el('a', { class: 'pl-link', 'data-nav': '', href: p.imdbUrl, target: '_blank', rel: 'noopener', 'aria-label': 'IMDb', html: brandSvg('imdb', 18) }));
+  const side = el('div', { class: 'pl-side-in' }, [
+    p.photo ? el('img', { class: 'pl-photo', src: p.photo, alt: p.name, decoding: 'async' }) : el('div', { class: 'pl-photo ph', 'aria-hidden': 'true' }, (p.name || '?').trim().charAt(0)),
+    el('div', { class: 'pl-id' }, [el('h2', { class: 'pl-name' }, p.name), p.department ? el('div', { class: 'pl-role' }, PS_DEPT[p.department] || p.department) : null]),
+    facts
   ]);
-
-  const hero = el('header', { class: 'ps-hero' }, [
-    p.backdrop ? el('div', { class: 'ps-hero-bg', style: `background-image:url(${tmdbSized(p.backdrop, 'w780')})` }) : null,
-    el('div', { class: 'ps-hero-in' }, [
-      p.photo ? el('img', { class: 'ps-photo', src: p.photo, alt: p.name, decoding: 'async' }) : el('div', { class: 'ps-photo ph' }, '👤'),
-      el('div', { class: 'ps-id' }, [
-        p.department ? el('div', { class: 'ps-kick' }, PS_DEPT[p.department] || p.department) : null,
-        el('h2', { class: 'ps-name' }, p.name),
-        facts.length ? el('div', { class: 'ps-facts' }, facts.map((f) => el('span', {}, f))) : null,
-        stats
-      ])
-    ])
-  ]);
-
-  const body = el('div', { class: 'ps-body' });
   if (p.biography) {
-    const long = p.biography.length > 340;
-    const bio = el('p', { class: 'ps-bio' + (long ? ' clamp' : '') }, p.biography);
-    body.appendChild(bio);
+    const long = p.biography.length > 220;
+    const bio = el('p', { class: 'pl-bio' + (long ? ' clamp' : '') }, p.biography);
+    side.appendChild(bio);
     if (long) {
-      const more = el('button', { class: 'ps-more', 'data-nav': '', 'aria-expanded': 'false', onclick: () => { const open = bio.classList.toggle('clamp') === false; more.textContent = open ? 'Show less' : 'Read more'; more.setAttribute('aria-expanded', open ? 'true' : 'false'); } }, 'Read more');
-      body.appendChild(more);
+      const more = el('button', { class: 'pl-more', 'data-nav': '', 'aria-expanded': 'false', onclick: () => { const open = bio.classList.toggle('clamp') === false; more.textContent = open ? 'Show less' : 'Read more'; more.setAttribute('aria-expanded', open ? 'true' : 'false'); } }, 'Read more');
+      side.appendChild(more);
     }
   }
 
-  const lib = p.inLibrary || [];
-  body.appendChild(lib.length
-    ? psSection('In your library', lib.length, psRail(lib))
-    : psSection('In your library', 0, el('div', { class: 'ps-empty' }, `Nothing with ${first} yet — tap ＋ on any title below to request it.`)));
-
+  // ---- the lists behind the tabs
+  const films = p.filmography || [];
   const acting = p.knownFor || [], crew = p.crewKnownFor || [];
   // A director leads with what they made; their few on-screen credits follow.
-  const main = lead ? crew : acting;
-  const other = lead ? acting : crew;
-  if (main.length) body.appendChild(psSection('Known for', null, psRail(main), 'tap ＋ to request'));
-  // Coming up = has a release date; In development = announced, no date yet.
-  if ((p.upcoming || []).length) body.appendChild(psSection('Coming up', p.upcoming.length, psRail(p.upcoming.map((m) => ({ ...m, when: psDate(m.date) }))), 'release date set'));
-  if ((p.announced || []).length) body.appendChild(psSection('In development', p.announced.length, psAnnounced(p.announced), 'announced, no date yet'));
-  if (other.length >= (lead ? 3 : 1)) body.appendChild(psSection(lead ? 'Also appears in' : 'Behind the camera', null, psRail(other)));
-  // Filmography: the latest few here, everything in its own window.
-  const films = p.filmography || [];
-  if (films.length) {
-    const arg = { id: p.id, name: p.name, photo: p.photo, filmography: films, label: 'Filmography' };
-    const open = () => openFilmography(arg);
-    const row = el('div', { class: 'cast-row ps-rail' });
-    films.slice(0, 12).forEach((f) => row.appendChild(filmCard(f)));
-    if (films.length > 12) row.appendChild(el('button', { class: 'pf-more-tile', 'data-nav': '', onclick: open }, [el('b', {}, `+${films.length - 12}`), el('span', {}, 'See all')]));
-    body.appendChild(el('section', { class: 'ps-sec' }, [
-      el('div', { class: 'ps-sec-h' }, [el('h3', {}, 'Filmography'), el('span', { class: 'ps-sec-n' }, String(films.length)), el('button', { class: 'pf-open', 'data-nav': '', onclick: open }, `See all ${films.length} ›`)]),
-      railWithArrows(row)
-    ]));
+  const lead = p.primary === 'crew';
+  const first = (p.name || '').split(' ')[0];
+  const tabs = [
+    { k: 'known', label: 'Known for', list: lead ? crew : acting },
+    { k: 'owned', label: 'In library', list: p.inLibrary || [], sort: true, n: true, always: true },
+    { k: 'all', label: 'All', list: films, sort: true, n: true },
+    { k: 'movie', label: 'Films', list: films.filter((f) => f.media === 'movie'), sort: true, n: true },
+    { k: 'tv', label: 'Series', list: films.filter((f) => f.media === 'tv'), sort: true, n: true },
+    { k: 'soon', label: 'Coming up', list: soon, n: true },
+    { k: 'other', label: lead ? 'Acting' : 'Behind the camera', list: lead && acting.length < 3 ? [] : (lead ? acting : crew) }
+  ].filter((t) => t.list.length || t.always);
+  // Kept on the person, so it survives going into a title and coming back.
+  const state = person.state || (person.state = { tab: null, sort: 'new' });
+  if (!tabs.some((t) => t.k === state.tab)) state.tab = (tabs.find((t) => t.list.length) || tabs[0]).k;
+
+  const grid = el('div', { class: 'pl-grid' });
+  const empty = el('div', { class: 'pl-empty' }, `Nothing with ${first} in your library yet.`);
+  const note = el('span', { class: 'pl-note', role: 'status' });
+  const buttons = tabs.map((t) => el('button', { class: 'pl-tab', 'data-nav': '', 'data-k': t.k, onclick: () => { if (state.tab !== t.k) { state.tab = t.k; show(true); } } }, t.n ? [t.label, el('span', {}, String(t.list.length))] : t.label));
+  const sort = el('select', { class: 'pl-sort', 'data-nav': '', 'aria-label': 'Sort titles', onchange: () => { state.sort = sort.value; show(true); } }, PL_SORTS.map(([k, label]) => el('option', { value: k }, label)));
+  sort.value = state.sort;
+  const tabRow = el('div', { class: 'pl-tabs' }, buttons);
+  const head = el('div', { class: 'pl-bar' }, [tabRow, note, sort]);
+
+  // Tiles are built once per list and re-ordered after that, so posters that
+  // have loaded are not fetched again when the tab or the order changes.
+  const tiles = new Map();
+  const tile = (m) => { let t = tiles.get(m); if (!t) tiles.set(m, t = personTile(m)); return t; };
+  const live = () => seq === detailSeq && cardEl.contains(grid);
+  const today = new Date().toISOString().slice(0, 10);
+  let turn = 0;
+  function rate(t) {
+    for (const m of t.list) {
+      const out = tiles.get(m)?.querySelector('.pl-r');
+      if (!out) continue;
+      const imdb = window.imdbRatingFor ? window.imdbRatingFor(m.id) : null;
+      const n = imdb != null ? imdb : (imdb === null ? m.rating : null);
+      out.textContent = n ? Number(n).toFixed(1) : '';
+      out.title = n ? (imdb != null ? 'IMDb rating' : 'TMDB rating') : '';
+      out.classList.toggle('tmdb', imdb == null);
+    }
+  }
+  function order(t) {
+    const list = t.sort ? [...t.list].sort(plCompare(state.sort)) : t.list;
+    const frag = document.createDocumentFragment();
+    list.forEach((m) => frag.appendChild(tile(m)));
+    grid.replaceChildren(frag);
+    rate(t);
+  }
+  async function show(moved) {
+    const mine = ++turn;
+    const t = tabs.find((x) => x.k === state.tab);
+    buttons.forEach((b) => { const on = b.dataset.k === t.k; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); });
+    sort.classList.toggle('off', !t.sort || t.list.length < 2);
+    order(t);
+    empty.classList.toggle('hidden', t.list.length > 0);
+    if (moved) {
+      const b = buttons.find((x) => x.dataset.k === t.k);
+      tabRow.scrollTo({ left: b.offsetLeft - tabRow.offsetLeft - 40, behavior: 'smooth' });
+      // Scrolled deep into the previous list: start this one from its top.
+      const top = main.offsetTop; if (cardEl.scrollTop > top) cardEl.scrollTop = top;
+    }
+    // Ratings for the whole list in the background, filled in as they arrive.
+    const rated = t.list.filter((f) => f.date && f.date <= today);
+    if (!window.imdbPrefetch || !rated.length) { note.textContent = ''; return; }
+    const byScore = t.sort && (state.sort === 'top' || state.sort === 'low');
+    const waiting = rated.some((f) => window.imdbRatingFor(f.id) === undefined);
+    note.textContent = byScore && waiting ? 'Loading ratings…' : '';
+    if (!waiting) return;
+    const tick = setInterval(() => { if (live() && mine === turn) rate(t); }, 500);
+    await Promise.race([window.imdbPrefetch(rated), new Promise((r) => setTimeout(r, 12000))]);
+    clearInterval(tick);
+    if (!live() || mine !== turn) return;
+    note.textContent = '';
+    if (byScore) order(t); else rate(t);
   }
 
-  cardEl.querySelector('.ps')?.remove();
-  cardEl.appendChild(el('div', { class: 'ps' }, [hero, body]));
+  const main = el('div', { class: 'pl-main' }, [head, grid, empty]);
+  cardEl.querySelector('.pl')?.remove();
+  cardEl.appendChild(el('div', { class: 'pl' }, [el('aside', { class: 'pl-side' }, side), main]));
+  show(false);
   modalSettle(cardEl);
 }
 function closeModal() {
@@ -2288,7 +2286,7 @@ async function openRequestModal(item) {
   ]);
   const seasonState = (seasonInfo && seasonInfo.ok && seasonInfo.seasons) || {};
   const cardEl = host.querySelector('.req-card');
-  if (opts.error) { cardEl.innerHTML = requestHeader(media, item) + `<div class="req-body"><div class="req-note bad">⚠ ${escHTML(opts.error)}</div></div><div class="req-footer"><button class="btn btn-ghost" id="reqCancel">Close</button></div>`; cardEl.style.setProperty('--req-bg', item.backdrop ? `url(${item.backdrop})` : 'none'); host.querySelector('#reqCancel').onclick = closeRequestModal; return; }
+  if (opts.error) { cardEl.innerHTML = requestHeader(media, item) + `<div class="req-body"><div class="req-note bad">${escHTML(opts.error)}</div></div><div class="req-footer"><button class="btn btn-ghost" id="reqCancel">Close</button></div>`; cardEl.style.setProperty('--req-bg', item.backdrop ? `url(${item.backdrop})` : 'none'); host.querySelector('#reqCancel').onclick = closeRequestModal; return; }
   // Load seasons if TV series
   let tvSeasons = item.seasons || [];
   if (media === 'tv' && (!tvSeasons || !tvSeasons.length) && item.id) {
@@ -2316,7 +2314,7 @@ async function openRequestModal(item) {
             <div class="req-season-row${st.requestable ? '' : ' is-locked'}" data-season="${s.season_number}">
               <div class="season-row-left">
                 <label class="switch-ui">
-                  <input type="checkbox" class="season-item-toggle" data-season="${s.season_number}" ${st.requestable ? 'checked' : 'disabled'} />
+                  <input type="checkbox" class="season-item-toggle" data-season="${s.season_number}" ${!st.requestable ? 'disabled' : !item.onlySeason || item.onlySeason === s.season_number ? 'checked' : ''} />
                   <span class="switch-slider"></span>
                 </label>
                 <div class="season-info-meta">
@@ -2338,13 +2336,13 @@ async function openRequestModal(item) {
         <div class="req-seasons-head">
           <div class="season-row-left">
             <label class="switch-ui master-switch">
-              <input type="checkbox" id="masterSeasonToggle" ${requestableCount ? 'checked' : 'disabled'} />
+              <input type="checkbox" id="masterSeasonToggle" ${!requestableCount ? 'disabled' : !item.onlySeason || requestableCount === 1 ? 'checked' : ''} />
               <span class="switch-slider"></span>
             </label>
-            <span class="stbl-col col-title">SEASONS</span>
+            <span class="stbl-col col-title">Seasons</span>
           </div>
-          <span class="stbl-col col-eps desktop-only">EPISODES</span>
-          <span class="stbl-col col-status">STATUS</span>
+          <span class="stbl-col col-eps desktop-only">Episodes</span>
+          <span class="stbl-col col-status">Status</span>
         </div>
         <div class="req-seasons-list">
           ${validSeasons.map(seasonRow).join('')}
@@ -2437,6 +2435,7 @@ async function openRequestModal(item) {
       document.querySelectorAll(`.card[data-id="${payload.tmdbId}"]`).forEach((c) => {
         applyCardStatus(c, { status: statusType, label: labelText });
       });
+      if (r.ok) document.dispatchEvent(new CustomEvent('ns:requested', { detail: { id: payload.tmdbId, media } }));
     }
     if (r.ok && r.code === 'pending') showRequestResult(cardEl, item, { kind: r.kind, state: 'pending' });
     else if (r.ok) showRequestResult(cardEl, item, { kind: r.kind, state: 'added' });
@@ -2447,10 +2446,10 @@ async function openRequestModal(item) {
   setTimeout(() => { const f = cardEl.querySelector('#reqProfile') || cardEl.querySelector('.rq-tile.on'); if (f) setFocus(f); }, 80);
 }
 function showRequestResult(cardEl, item, { kind, state }) {
-  const svc = kind === 'sonarr' ? 'Sonarr' : 'Radarr';
+  const svc = (kind || (item.media === 'tv' || item.media === 'show' ? 'sonarr' : 'radarr')) === 'sonarr' ? 'Sonarr' : 'Radarr';
   let icon, heading, desc, cls;
   if (state === 'pending') {
-    icon = '⏳'; heading = 'Request Submitted'; desc = `"${escHTML(item.title)}" has been submitted for admin approval.`; cls = '';
+    icon = ICON.clock; heading = 'Request Submitted'; desc = `"${escHTML(item.title)}" has been submitted for admin approval.`; cls = '';
   } else if (state === 'added') {
     icon = '✓'; heading = 'Added to ' + svc; desc = `"${escHTML(item.title)}" is on its way — downloading soon.`; cls = '';
   } else {

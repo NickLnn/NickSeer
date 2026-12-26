@@ -7,6 +7,7 @@
 // scheduler re-fetches (7-day cache).
 import { load } from '../config.js';
 import { mapLimit } from '../lib/async.js';
+import * as cache from '../lib/cache.js';
 import tmdb from './tmdb.js';
 
 const BOM = 'https://www.boxofficemojo.com';
@@ -149,4 +150,86 @@ export async function topWeekend() {
   return { source: 'box-office-mojo', region: area || 'US & Canada', weekLabel: label, items: enriched };
 }
 
-export default { topWeekend, parseWeekend, formatMoney };
+// ---- All-time worldwide top 20 -------------------------------------------------
+// The chart links every film by its IMDb id, so a rank can never land on a
+// remake or namesake. It is read again when older than 12 hours. The last good
+// list is kept (also across restarts) while the site is down, for two weeks at
+// most: after that no rank is better than an old one.
+const ALLTIME_URL = `${BOM}/chart/ww_top_lifetime_gross/`;
+const ALLTIME_KEY = 'boxoffice:alltime:v2';
+const ALLTIME_FRESH = 12 * cache.TTL_HOUR;
+const ALLTIME_KEEP = 14 * cache.TTL_DAY;
+const ALLTIME_RETRY = 30 * 60 * 1000;
+const ALLTIME_WAIT = 2500;          // a slow chart must not hold up the page
+const ALLTIME_MIN_GROSS = 500e6;    // far below #20: don't ask for small films
+let alltimeJob = null, alltimeRetryAt = 0;
+
+export function parseAllTime(html, top = 20) {
+  const table = html.match(/<table[^>]*mojo-body-table[^>]*>([\s\S]*?)<\/table>/i);
+  const films = [];
+  for (const row of (table ? table[1] : '').match(/<tr[\s\S]*?<\/tr>/gi) || []) {
+    const rank = row.match(/mojo-field-type-rank[^>]*>\s*(\d+)\s*</i);
+    const id = row.match(/\/title\/(tt\d+)/i);
+    if (!rank || !id) continue;
+    // Out of order means the page changed: show nothing rather than wrong ranks.
+    if (Number(rank[1]) !== films.length + 1) return [];
+    const title = row.match(/mojo-field-type-title[^>]*>\s*<a[^>]*>([^<]+)</i);
+    // Money columns: worldwide, US & Canada, everywhere else ("-" when unknown).
+    const money = [...row.matchAll(/mojo-field-type-money[^>]*>([^<]*)</gi)].map((m) => Number(m[1].replace(/[^\d]/g, '')) || null);
+    if (!money[0]) return [];
+    films.push({ imdbId: id[1], title: title ? decodeEntities(title[1].trim()) : '', gross: money[0], domestic: money[1] || null });
+    if (films.length === top) return films;
+  }
+  return [];
+}
+
+function refreshAllTime() {
+  if (!alltimeJob) {
+    alltimeJob = fetchHtml(ALLTIME_URL).then((html) => {
+      const films = parseAllTime(html);
+      if (!films.length) throw new Error('all-time chart not recognised');
+      cache.set(ALLTIME_KEY, { at: Date.now(), films }, ALLTIME_KEEP);
+    }).catch((e) => {
+      alltimeRetryAt = Date.now() + ALLTIME_RETRY;
+      console.warn('[boxoffice] all-time chart:', e.message);
+    }).finally(() => { alltimeJob = null; });
+  }
+  return alltimeJob;
+}
+
+// Up to date if that takes no longer than `wait`, else the last good list.
+async function currentAllTime(wait) {
+  const now = cache.get(ALLTIME_KEY);
+  if ((!now || Date.now() - now.at > ALLTIME_FRESH) && Date.now() >= alltimeRetryAt) {
+    let timer;
+    await Promise.race([refreshAllTime(), new Promise((r) => { timer = setTimeout(r, wait); })]);
+    clearTimeout(timer);
+  }
+  return cache.get(ALLTIME_KEY) || null;
+}
+
+// 1-20, or null when the film is not in the top 20 (or the list is unknown).
+export async function allTimeRank(imdbId, revenue) {
+  if (!imdbId || !(revenue >= ALLTIME_MIN_GROSS)) return null;
+  const now = await currentAllTime(ALLTIME_WAIT);
+  const at = (now?.films || []).findIndex((f) => f.imdbId === imdbId);
+  return at < 0 ? null : at + 1;
+}
+
+// The whole list with TMDB id, poster and backdrop. TMDB is asked by IMDb id
+// too; a film it cannot give right now keeps its place, without a poster.
+export async function allTimeTop() {
+  const now = await currentAllTime(10000);
+  if (!now) throw new Error('The Box Office Mojo list is not available right now');
+  const films = await mapLimit(now.films, 8, async (f, i) => {
+    const m = await cache.cached(`boxoffice:film:${f.imdbId}`, 7 * cache.TTL_DAY, async () => {
+      const hit = (await tmdb.find(f.imdbId, 'imdb_id'))?.movie_results?.[0];
+      if (!hit) throw new Error('not on TMDB');
+      return { id: hit.id, title: hit.title, originalTitle: hit.original_title, year: (hit.release_date || '').slice(0, 4), overview: hit.overview || '', rating: hit.vote_average || null, poster: tmdb.img(hit.poster_path, 'w500'), backdrop: tmdb.img(hit.backdrop_path, 'original') };
+    }).catch(() => null);
+    return { rank: i + 1, id: null, media: 'movie', ...f, ...m, title: m?.title || f.title };
+  });
+  return { updatedAt: now.at, url: ALLTIME_URL, films };
+}
+
+export default { topWeekend, parseWeekend, formatMoney, parseAllTime, allTimeRank, allTimeTop };

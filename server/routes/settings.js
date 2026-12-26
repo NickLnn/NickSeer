@@ -11,6 +11,7 @@ import plex from '../services/plex.js';
 import tautulli from '../services/tautulli.js';
 import sabnzbd from '../services/sabnzbd.js';
 import gluetun from '../services/gluetun.js';
+import watchlist from '../services/watchlist.js';
 import * as telegram from '../services/telegram.js';
 import * as discord from '../services/discord.js';
 import { clear as clearCache } from '../lib/cache.js';
@@ -80,6 +81,19 @@ router.post('/integrations/regenerate', (req, res) => {
 
 // Manual "refresh everything now" (in addition to the automatic 24h refresh).
 router.post('/refresh', (req, res) => { clearCache(); triggerWarm('manual-refresh'); res.json({ ok: true }); });
+
+// Plex watchlist requests (services/watchlist.js). Admin only, like every
+// /api/settings path. Saving runs a check at once, so newly included people
+// get their baseline immediately.
+router.get('/watchlist', async (req, res) => res.json(await watchlist.status()));
+router.post('/watchlist', async (req, res) => {
+  const b = (req.body && typeof req.body === 'object') ? req.body : {};
+  if (typeof b.enabled !== 'boolean' || !Array.isArray(b.people)) return res.status(400).json({ ok: false, error: 'enabled and people are required' });
+  watchlist.configure({ enabled: b.enabled, people: b.people });
+  if (b.enabled) await watchlist.run();
+  res.json(await watchlist.status());
+});
+router.post('/watchlist/run', async (req, res) => { await watchlist.run(); res.json(await watchlist.status()); });
 
 router.post('/test/:service', async (req, res) => {
   const svc = req.params.service;

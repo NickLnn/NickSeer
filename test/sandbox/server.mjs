@@ -24,6 +24,7 @@ import http from 'http';
 import crypto from 'crypto';
 import { buildPersonView } from '../../server/services/personview.js';
 import { sumStorage } from '../../server/lib/quality.js';
+import { allTimeRank, allTimeTop } from '../../server/services/boxoffice.js';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -111,6 +112,8 @@ const rows = [];
 // (Plex, Radarr, Sonarr, notifications) stays stubbed, and nothing is written.
 const REAL_ART = process.argv.includes('--real-art');
 let realTmdb = null;
+let sbTitlePage = 'new';      // Settings › General › Design
+const sbAsked = new Set();    // movie ids requested through the collection window
 if (REAL_ART) {
   const tmdb = (await import('../../server/services/tmdb.js')).default;
   realTmdb = tmdb;
@@ -228,7 +231,7 @@ function liveNow() {
           audio: { decision: 'direct play',
             src: { codec: 'EAC3', profile: '', channels: 6, layout: '5.1(side)', bitrate: 640, sampleRate: 48000, language: 'English' },
             out: { codec: 'EAC3', channels: 6, layout: '5.1(side)', bitrate: 640, language: 'English' } },
-          player: { name: 'Living Room', product: 'Plex for Apple TV', productVersion: '8.40', platform: 'tvOS', platformVersion: '18.1', device: 'Apple TV', ip: '86.12.40.7', location: 'wan', local: false, secure: true, relayed: false, bandwidth: 11200 }
+          player: { name: 'Living Room', product: 'Plex for Apple TV', productVersion: '8.40', platform: 'tvOS', platformVersion: '18.1', device: 'Apple TV', ip: '86.12.40.7', place: 'Thessaloniki, Central Macedonia, Greece', location: 'wan', local: false, secure: true, relayed: false, bandwidth: 11200 }
         })
       }),
       base(mv, {
@@ -452,6 +455,12 @@ const MO_PROBE = String.raw`(function(){
   };
   window.MutationObserver.prototype = Real.prototype;
 })();`;
+// Settings > Watchlist Requests, in the shape services/watchlist.js status() returns.
+const sbWatch = { ok: true, enabled: false, everyMinutes: 5, last: null, error: null, people: [
+  { id: 'u1', name: 'maria', account: 'maria', method: 'own', on: false, count: null, error: null, note: null },
+  { id: 'u2', name: 'kostas.with.a.very.long.plex.username.that.never.ends', account: null, method: 'friend', on: false, count: null, error: null, note: null },
+  { id: 'u3', name: 'Hidden ' + XSS, account: null, method: 'friend', on: false, count: null, error: null, note: null }
+] };
 function sbApi(pathname, url, body, req) {
   if (pathname === '/api/sandbox/deploy') { sbDeploy.n++; return { deploy: sbDeploy.n }; }
   if (pathname === '/api/sandbox/moprobe') { sbMoProbe.on = url.searchParams.get('on') === '1'; return { on: sbMoProbe.on }; }
@@ -476,7 +485,7 @@ function sbApi(pathname, url, body, req) {
     return { ok: true, token: `sb:va:${t.username}:${me.username}`, user: { ...pub(t), actingAdmin: me.username } };
   }
   if (pathname === '/api/public/bootstrap') {
-    return { auth: { enabled: true, hasAdmin: true, plexLogin: true, approvals: false }, me: me ? { ok: true, user: pub(me) } : { ok: false }, health: { configured: true }, isAdmin: me?.role === 'admin' };
+    return { auth: { enabled: true, hasAdmin: true, plexLogin: true, approvals: false }, me: me ? { ok: true, user: pub(me) } : { ok: false }, health: { configured: true }, isAdmin: me?.role === 'admin', ui: { titlePage: sbTitlePage } };
   }
   if (pathname === '/api/auth/status') return { enabled: true, hasAdmin: true, plexLogin: true, approvals: false };
   if (pathname === '/api/auth/me') return me ? { ok: true, user: pub(me) } : { ok: false };
@@ -512,6 +521,38 @@ function sbApi(pathname, url, body, req) {
   return undefined;
 }
 
+function sbCollection(col, parts) {
+  const owned = parts.filter((p) => p.inLibrary).length, pending = parts.filter((p) => p.isPending).length;
+  return { ...col, parts, total: parts.length, owned, pending, missing: parts.length - owned, unrequested: parts.length - owned - pending, totalRevenue: 2.39e9, formattedRevenue: '$2.39B' };
+}
+// Same shape as server/routes/discover.js GET /:media/:id, from real TMDB data.
+// Nothing is asked of Plex, Radarr or Sonarr: odd ids are 'in the library'.
+async function realDetail(media, id) {
+  const d = await realTmdb.details(media, id), img = realTmdb.img, own = Number(id) % 2 === 1;
+  const mini = (c) => ({ id: c.id, media, title: c.title || c.name, year: (c.release_date || c.first_air_date || '').slice(0, 4), overview: c.overview, poster: img(c.poster_path), backdrop: img(c.backdrop_path, 'w1280'), rating: c.vote_average });
+  const net = d.networks?.[0], prov = d['watch/providers']?.results?.US?.flatrate?.[0];
+  const trailer = (d.videos?.results || []).find((v) => v.site === 'YouTube' && v.type === 'Trailer');
+  return {
+    id: d.id, media, title: d.title || d.name, tagline: d.tagline, year: (d.release_date || d.first_air_date || '').slice(0, 4), overview: d.overview,
+    genres: d.genres.map((g) => g.name), runtime: d.runtime, rating: d.vote_average, imdbUrl: d.external_ids?.imdb_id ? `https://www.imdb.com/title/${d.external_ids.imdb_id}/` : null,
+    poster: img(d.poster_path), backdrop: img(d.backdrop_path, 'original'), trailerKey: trailer?.key || null, inLibrary: own, isRequested: false,
+    plexUrl: own ? 'https://app.plex.tv/desktop' : null, libraryKey: own ? '7000001' : null, arrUrl: own ? 'http://127.0.0.1:7878/x' : null, arrKind: own ? (media === 'tv' ? 'sonarr' : 'radarr') : null,
+    status: d.status, releaseDate: d.release_date || d.first_air_date, revenue: d.revenue, revenueRank: media === 'movie' ? await allTimeRank(d.external_ids?.imdb_id, d.revenue) : null, budget: d.budget, originalLanguage: d.original_language, spokenLanguages: d.spoken_languages,
+    productionCountries: d.production_countries, productionCompanies: d.production_companies.map((c) => ({ id: c.id, name: c.name, logo: img(c.logo_path, 'w185') })),
+    seriesStatus: media === 'tv' ? (/end|cancel/i.test(d.status) ? 'ended' : 'continuing') : null, episodesTotal: d.number_of_episodes || null, episodesOwned: own ? 9 : null, episodePercent: own ? 47 : null,
+    streamingService: net ? { key: 'network', name: net.name, logo: img(net.logo_path, 'w185') } : prov ? { key: 'x', name: prov.provider_name, logo: img(prov.logo_path, 'w185') } : null,
+    seasons: (d.seasons || []).map((s) => ({ season_number: s.season_number, name: s.name, episode_count: s.episode_count, air_date: s.air_date || '' })),
+    collection: d.belongs_to_collection ? { id: d.belongs_to_collection.id, name: d.belongs_to_collection.name, backdrop: img(d.belongs_to_collection.backdrop_path, 'original') } : null,
+    cast: d.credits.cast.slice(0, 16).map((c) => ({ id: c.id, name: c.name, character: c.character, photo: img(c.profile_path, 'w185') })),
+    recommendations: d.recommendations.results.map(mini), similar: []
+  };
+}
+async function realCollection(id) {
+  const c = await realTmdb.collection(id), img = realTmdb.img;
+  const parts = [...c.parts].sort((a, b) => (a.release_date || '9999').localeCompare(b.release_date || '9999')).map((p, i) => ({ id: p.id, media: 'movie', title: p.title, year: (p.release_date || '').slice(0, 4), poster: img(p.poster_path), backdrop: img(p.backdrop_path, 'original'), rating: p.vote_average, inLibrary: i % 2 === 0, isPending: sbAsked.has(String(p.id)) }));
+  return sbCollection({ id: c.id, name: c.name, overview: c.overview, poster: img(c.poster_path), backdrop: img(c.backdrop_path, 'original') }, parts);
+}
+
 function api(pathname, url, body, req) {
   const sb = sbApi(pathname, url, body, req);
   if (sb !== undefined) return sb;
@@ -522,7 +563,8 @@ function api(pathname, url, body, req) {
       auth: { enabled: false },
       me: { ok: true, user: { username: 'Sandbox', name: 'Sandbox', role: 'admin' } },
       health: { configured: true },
-      isAdmin: true
+      isAdmin: true,
+      ui: { titlePage: sbTitlePage }
     };
   }
   // login-enhance.js's getMe() returns r.user and app.js reads .username off it.
@@ -537,10 +579,11 @@ function api(pathname, url, body, req) {
       device: { model: 'Sandbox NAS', hostname: 'sandbox', osName: 'DSM 7.2', kernel: '5.10', arch: 'x64', uptimeText: '3d 4h' },
       cpu: { temperature: 59, maxTemperature: 93, tempSource: 'sensor', usagePercent: 6.8, model: '12th Gen Intel(R) Core(TM) i7-12700', cores: 20, loadAvg: [1.71, 4.27, 3.9] },
       ram: { usedPercent: 41, availableText: '37.6 GB', usedText: '26.4 GB', totalText: '64 GB' },
-      disks: [{ mount: '/volume1', availableText: '4 TB', totalText: '16 TB', usedText: '12 TB', usedPercent: 75, filesystem: 'btrfs' }],
+      disks: [{ mount: '/', availableText: '578 GB', totalText: '905.25 GB', usedText: '327.25 GB', usedPercent: 36, filesystem: '/dev/mapper/cachedev_0' }, { mount: '/config (Storage Pool)', availableText: '578 GB', totalText: '905.25 GB', usedText: '327.25 GB', usedPercent: 36, filesystem: '/dev/mapper/cachedev_0' }, { mount: '/volume1', availableText: '4 TB', totalText: '16 TB', usedText: '12 TB', usedPercent: 75, filesystem: 'btrfs' }],
       process: { version: 'v24', uptimeText: '2h', memory: { rss: '120 MB', heapUsed: '40 MB', heapTotal: '60 MB' }, pid: 1 }
     };
   }
+  if (pathname === '/api/health-detail') return { checks: [['TMDB', 'ok', 'Connected'], ['Plex', 'ok', 'Sandbox Plex'], ['Tautulli', 'ok', 'Connected'], ['Radarr', 'ok', 'v5.14'], ['Sonarr', 'bad', 'connect ECONNREFUSED ' + XSS], ['SABnzbd', 'ok', 'Idle'], ['Gluetun', 'off', 'Not configured'], ['AI', 'ok', 'llama']].map(([name, state, detail]) => ({ name, state, detail })), summary: { ok: 6, bad: 1, off: 1 } };
   if (pathname === '/api/health-detail/usage') {
     if (!sbUsage.on) return { ok: false, reason: 'not-connected' };
     const GB = 1024 ** 3, MB = 1024 ** 2;
@@ -557,7 +600,6 @@ function api(pathname, url, body, req) {
     ];
     return { ok: true, at: Date.now(), count: items.length, items };
   }
-  if (pathname === '/api/status') return { ok: true, services: [] };
   // Plex card on Info (S18): the first "Sync now" starts a scan, the next one
   // within the cooldown gets the server's "recently scanned" reply.
   if (pathname === '/api/status/plex') return { server: 'Sandbox Plex', scannedAt: Date.now() - 60000, sections: [{ title: 'Movies', type: 'movie', total: 120, matched: 118, percent: 98 }, { title: 'TV Shows', type: 'show', total: 40, episodes: 1650, matched: 39, percent: 97 }] };
@@ -581,6 +623,8 @@ function api(pathname, url, body, req) {
     while (pool.length < 250) pool.push(...allItems);
     return { items: pool.slice(0, 250) };
   }
+  // Every third film is missing, one of those already asked for.
+  if (pathname === '/api/discover/boxoffice/alltime') return allTimeTop().then((t) => ({ ...t, films: t.films.map((f) => ({ ...f, inLibrary: Number(f.id) % 3 !== 0, isRequested: Number(f.id) % 9 === 0 })) })).catch((e) => ({ error: e.message, films: [] }));
   if (pathname === '/api/discover/boxoffice') return { items: allItems.slice(0, 20) };
   // The real route returns a bare array of mini items, filtered by the query.
   if (pathname === '/api/discover/search') {
@@ -631,6 +675,8 @@ function api(pathname, url, body, req) {
   const detail = pathname.match(/^\/api\/discover\/(movie|tv)\/(\d+)$/);
   if (detail) {
     const rec = byId.get(detail[2]);
+    // --real-art: any real TMDB id, with ownership invented from the id.
+    if (!rec && REAL_ART && realTmdb) return realDetail(detail[1], detail[2]).catch((e) => ({ error: e.message }));
     if (!rec) return { error: 'not found' };
     return {
       ...rec,
@@ -652,8 +698,36 @@ function api(pathname, url, body, req) {
       cast: allItems.slice(0, 14).map((c, i) => ({ id: 9000 + i, name: c.title, photo: i % 4 === 3 ? null : c.poster, character: i === 2 ? 'Sergeant Davis Tubbs the Second' : `Role ${i}`, job: 'Actor' })),
       recommendations: allItems.slice(20, 50),
       similar: allItems.slice(50, 80),
-      productionCountries: [{ iso_31661: 'US', name: 'United States' }]
+      productionCountries: [{ iso_31661: 'US', name: 'United States' }],
+      // Films get a collection (one with markup in its name), series get seasons.
+      collection: detail[1] === 'movie' ? { id: 700, name: 'Sandbox Collection ' + XSS } : null,
+      seasons: detail[1] === 'tv' ? Array.from({ length: 12 }, (_, i) => ({ season_number: i + 1, name: i === 1 ? XSS : `Season ${i + 1}`, episode_count: i === 11 ? 0 : 8 + i, air_date: i === 11 ? null : `${2010 + i}-02-01` })) : undefined
     };
+  }
+  if (pathname === '/api/status') return {
+    gluetun: { vpn: 'running', ip: '203.0.113.9', city: 'Zurich', country: 'Switzerland' },
+    sabnzbd: { count: 2, totalSpeed: '42.1 MB/s', slots: [{ name: 'Sandbox.Movie.2026.2160p', percent: 64, timeLeft: '0:04:12' }, { name: 'Sandbox.Show.S02E05.1080p', percent: 12, timeLeft: '0:11:40' }] }
+  };
+  if (pathname === '/api/discover/streaming') return { rows: [
+    { title: 'Netflix · Top 10', brand: 'netflix', items: allItems.slice(0, 10) },
+    { title: 'Disney+ · Top 10', brand: 'disney', items: allItems.slice(5, 15) }
+  ] };
+  if (pathname === '/api/discover/collections') {
+    if (!REAL_ART || !realTmdb) return { incomplete: [], popular: [], completed: [], all: [] };
+    return Promise.all([2344, 404609, 119, 263, 726871, 10].map((id) => realCollection(id))).then((all) => ({ incomplete: all.slice(0, 4), popular: all.slice(2), completed: [], all })).catch((e) => ({ error: e.message }));
+  }
+  const colm = pathname.match(/^\/api\/discover\/collection\/(\d+)$/);
+  if (colm) {
+    if (REAL_ART && realTmdb && colm[1] !== '700') return realCollection(colm[1]).catch((e) => ({ error: e.message }));
+    const parts = allItems.filter((x) => x.media === 'movie').slice(0, 6).map((x) => ({ ...x, inLibrary: x.id % 3 === 0, isPending: sbAsked.has(String(x.id)) }));
+    return sbCollection({ id: 700, name: 'Sandbox Collection ' + XSS, overview: '', poster: null, backdrop: null }, parts);
+  }
+  if (pathname === '/api/request/collection') {
+    return Promise.resolve(api('/api/discover/collection/' + body.collectionId, url, null, req)).then((c) => {
+      const miss = c.parts.filter((p) => !p.inLibrary && !p.isPending);
+      miss.forEach((p) => sbAsked.add(String(p.id)));
+      return { ok: true, requestedCount: miss.length, results: miss.map((p) => ({ id: p.id, status: 'pending' })) };
+    });
   }
 
   if (pathname === '/api/discover/live/now') return liveNow();
@@ -718,11 +792,19 @@ function api(pathname, url, body, req) {
       3: { state: 'pending', requestable: false, have: 0, of: 8, monitored: false } } };
     return { ok: true, inSonarr: true, inPlex: true, seasons: {
       1: { state: 'available', requestable: false, have: 10, of: 10, monitored: true },
-      2: { state: 'partial', requestable: false, have: 5, of: 10, monitored: true },
+      2: { state: 'partial', requestable: false, have: 2, of: 8, monitored: true },
       3: { state: 'requested', requestable: false, have: 0, of: 8, monitored: true },
       4: { state: 'pending', requestable: false, have: 0, of: 8, monitored: false },
       5: { state: 'partial', requestable: true, have: 3, of: 8, monitored: false },
       6: { state: 'missing', requestable: true, have: 0, of: 8, monitored: false } } };
+  }
+  if (pathname.startsWith('/api/settings/watchlist')) {
+    if (body && Array.isArray(body.people)) {
+      sbWatch.enabled = body.enabled;
+      for (const p of sbWatch.people) { p.on = body.people.includes(p.id); p.count = p.on ? 7 : null; p.error = p.on && p.id === 'u3' ? 'This watchlist is private.' : null; }
+    }
+    if (body && sbWatch.enabled) sbWatch.last = { at: Date.now(), requested: pathname.endsWith('/run') ? 2 : 0, error: null };
+    return sbWatch;
   }
   if (pathname === '/api/settings/users') return { users: [] };
 
@@ -745,6 +827,7 @@ function api(pathname, url, body, req) {
   if (pathname === '/api/requests') {
     const h = 3600e3, now = Date.now();
     return { ok: true, admin: true, requests: [
+      { id: 'w1', status: 'pending', media: 'tv', tmdbId: 1399, title: 'Game of Thrones', by: 'maria', byRole: 'user', source: 'watchlist', at: now - 0.1 * h, qualityProfileId: null, rootFolder: '', tags: [], newTags: [], seasons: [] },
       // Simple (non-admin) requests: quality + type, and the suggested profile/folder.
       { id: 'q1', status: 'pending', media: 'movie', tmdbId: 693134, title: 'Dune: Part Two', by: 'maria', byRole: 'user', source: 'app', at: now - 0.2 * h, quality: '4k', type: 'main', suggested: true, qualityProfileId: 4, rootFolder: '/movies' },
       { id: 'q2', status: 'pending', media: 'tv', tmdbId: 137594, title: 'Planet Earth III', by: 'kostas', byRole: 'user', source: 'app', at: now - 0.4 * h, quality: '1080', type: 'docu', suggested: true, qualityProfileId: 6, rootFolder: '/documentaries', seasons: [1] },
@@ -765,9 +848,10 @@ function api(pathname, url, body, req) {
   // Settings pane fixtures. Shape mirrors config.js DEFAULTS (post-redacted()),
   // enough for renderTab() to build every pane without throwing.
   if (pathname === '/api/settings') {
+    if (body?.app) { sbTitlePage = body.app.titlePage || 'new'; return { ok: true, configured: true }; }
     return {
       configured: true,
-      app: { name: 'NickSeer', theme: 'dark' },
+      app: { name: 'NickSeer', theme: 'dark', titlePage: sbTitlePage },
       services: {
         plex: { url: 'http://plex.local:32400', token: '••••••••abcd' },
         tautulli: { url: '', apikey: '' },

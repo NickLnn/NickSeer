@@ -298,6 +298,10 @@ const server = app.listen(PORT, () => {
     console.warn('[boot] background monitoring start failed:', e.message);
   }
 
+  // Plex watchlists -> approval queue. Does nothing until an admin turns it on
+  // in Settings.
+  import('./services/watchlist.js').then((m) => m.start()).catch((e) => console.warn('[boot] watchlist checks failed to start:', e.message));
+
   // Pre-warm caches in the background (non-blocking).
   //
   // The previous version warmed plex.libraryMap() and tmdb.trending() — but

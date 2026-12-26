@@ -15,7 +15,7 @@ let optionsCache = {};
 // Every add is now logged (server/lib/requestlog.js), including admin and
 // Discord requests that used to leave no trace — so the answer to "who added
 // this, when, from where" is on the row itself.
-const SOURCE_LABEL = { app: 'NickSeer app', collection: 'Collection batch', discord: 'Discord (Requestrr)' };
+const SOURCE_LABEL = { app: 'NickSeer app', collection: 'Collection batch', discord: 'Discord (Requestrr)', watchlist: 'Plex watchlist' };
 function roleTag(r) {
   if (r.byRole === 'admin') return ' <span class="appr-role appr-role-admin">admin</span>';
   if (r.byRole === 'external') return ' <span class="appr-role">unlinked</span>';
@@ -63,6 +63,7 @@ function injectStyles() {
   .appr-sub{font-size:13px;color:#9aa0ad;margin-top:3px;}
   .appr-meta{display:flex;flex-wrap:wrap;gap:6px 12px;margin-top:8px;}
   .appr-chip{display:inline-flex;align-items:center;gap:4px;font-size:12px;color:#b0b8c8;background:rgba(255,255,255,.06);padding:3px 10px;border-radius:7px;}
+  .appr-wl{background:rgba(229,160,13,.16);color:#f5c518;font-weight:800;}
   .appr-chip .chip-label{color:#6e7785;margin-right:2px;}
   .appr-status{font-size:11.5px;font-weight:800;padding:5px 12px;border-radius:999px;letter-spacing:.02em;}
   .st-pending{background:rgba(245,197,24,.16);color:#f5c518;border:1px solid rgba(245,197,24,.3);}
@@ -125,7 +126,7 @@ function renderMeta(r, kind) {
   // A simple (non-admin) request: what they picked, and the profile / folder
   // NickSeer suggested from it — "suggested" until the admin edits it.
   const sugg = r.suggested ? '<span class="rq-sugg">suggested</span>' : '';
-  let html = `<div class="appr-meta">${requestPickChips(r)}`;
+  let html = `<div class="appr-meta">${r.source === 'watchlist' ? '<span class="appr-chip appr-wl">Watchlist</span>' : ''}${requestPickChips(r)}`;
   html += `<span class="appr-chip"><span class="chip-label">Profile:</span>${escHTML(pName)}${sugg}</span>`;
   html += `<span class="appr-chip"><span class="chip-label">Root:</span>${escHTML(rootLabel)}${sugg}</span>`;
   if (allTags.length) html += allTags.map((t) => `<span class="appr-chip" style="background:rgba(245,197,24,.1);color:#f5c518;">${escHTML(t)}</span>`).join('');
@@ -262,12 +263,12 @@ async function render(isSilent = false) {
         <div id="apprView">
           <div class="appr-head">
             <div class="appr-title-group">
-              <div class="appr-title">📋 Requests</div>
+              <div class="appr-title">Requests</div>
               <span class="appr-count" id="apprCount">${pendingList.length} pending</span>
             </div>
             <div class="appr-subtabs" id="apprSubtabs">
               <button class="appr-subtab ${currentFilter === 'pending' ? 'active' : ''}" data-filter="pending">
-                ⏳ Pending <span class="appr-subtab-badge" id="badgePending">${pendingList.length}</span>
+                Pending <span class="appr-subtab-badge" id="badgePending">${pendingList.length}</span>
               </button>
               <button class="appr-subtab ${currentFilter === 'approved' ? 'active' : ''}" data-filter="approved">
                 ✓ Approved <span class="appr-subtab-badge" id="badgeApproved">${approvedList.length}</span>
@@ -352,16 +353,16 @@ async function render(isSilent = false) {
       // 'failed' is new (direct adds Radarr/Sonarr rejected). Without its own
       // branch it would have rendered as "✕ Declined", which is a lie.
       const stCls = r.status === 'pending' ? 'st-pending' : r.status === 'approved' ? 'st-approved' : r.status === 'failed' ? 'st-failed' : 'st-declined';
-      const stTxt = r.status === 'pending' ? '⏳ Pending Review'
+      const stTxt = r.status === 'pending' ? 'Pending Review'
         : r.status === 'approved' ? (r.decidedBy === 'auto' ? (r.result === 'exists' ? '✓ Already had it' : '✓ Sent directly') : '✓ Approved')
-        : r.status === 'failed' ? '⚠ Failed'
+        : r.status === 'failed' ? 'Failed'
         : '✕ Declined';
       const meta = renderMeta(r, kind);
       const actions = (d.admin && r.status === 'pending')
-        ? `<div class="appr-actions"><button class="appr-btn appr-edit" data-editbtn="${r.id}" title="Edit settings before approving">✏️ Edit</button><button class="appr-btn appr-ok" data-approve="${r.id}">Approve</button><button class="appr-btn appr-no" data-decline="${r.id}">Decline</button></div>`
+        ? `<div class="appr-actions"><button class="appr-btn appr-edit" data-editbtn="${r.id}" title="Edit settings before approving">Edit</button><button class="appr-btn appr-ok" data-approve="${r.id}">Approve</button><button class="appr-btn appr-no" data-decline="${r.id}">Decline</button></div>`
         : `<span class="appr-status ${stCls}">${stTxt}</span>`;
       const posterSrc = r.poster ? (r.poster.startsWith('http') ? r.poster : `https://image.tmdb.org/t/p/w500${r.poster.startsWith('/') ? '' : '/'}${r.poster}`) : '';
-      const fallbackIcon = (r.media === 'tv' || r.media === 'show') ? '📺' : '🎬';
+      const fallbackIcon = (r.media === 'tv' || r.media === 'show') ? '' : '';
       return `<div class="appr-row" data-row="${r.id}">
         <div class="appr-top">
           ${posterSrc ? `<img class="appr-poster" src="${escHTML(posterSrc)}" alt="" onerror="this.onerror=null;this.replaceWith(document.createRange().createContextualFragment('<div class=\\'appr-poster\\'>${fallbackIcon}</div>'));">` : `<div class="appr-poster">${fallbackIcon}</div>`}

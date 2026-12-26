@@ -1,4 +1,5 @@
 // imdb-badge.js — High-Definition Official IMDb & TMDB Badges (Global Inline & Card Integration)
+import { brandSvg } from './logos.js';
 function authHeaders() {
   const t = localStorage.getItem('nickseer_token');
   return t ? { Authorization: 'Bearer ' + t } : {};
@@ -58,6 +59,12 @@ function scheduleFlush() {
   flushTimer = setTimeout(flush, 200);
 }
 
+// No score yet, or a request that failed, is asked again later: this page can
+// stay open for days in the installed app.
+function askAgain(ids, ms) {
+  setTimeout(() => { for (const id of ids) if (ratingById.get(id) === null) ratingById.delete(id); }, ms);
+}
+
 async function flush() {
   flushTimer = null;
   if (flushing) return;
@@ -85,8 +92,10 @@ async function flush() {
           ratingById.set(id, ratings[String(id)] != null ? Number(ratings[String(id)]) : null);
           if (urls[String(id)]) urlById.set(id, urls[String(id)]);
         }
+        askAgain(ids, 60 * 60 * 1000);
       } catch {
         for (const id of ids) ratingById.set(id, null);
+        askAgain(ids, 60 * 1000);
       }
       schedulePaint();
     }
@@ -96,8 +105,8 @@ async function flush() {
   }
 }
 
-const IMDB_SVG = `<svg viewBox="0 0 32 16" width="28" height="14" class="imdb-svg" style="display:block"><rect width="32" height="16" rx="2.5" fill="#F5C518"/><text x="2" y="12.2" font-family="'Arial Black',Impact,sans-serif" font-weight="900" font-size="10.5" fill="#000000" letter-spacing="-0.3">IMDb</text></svg>`;
-const IMDB_MINI_SVG = `<svg viewBox="0 0 32 16" width="22" height="11" class="imdb-svg" style="display:block"><rect width="32" height="16" rx="2.5" fill="#F5C518"/><text x="2" y="12.5" font-family="'Arial Black',Impact,sans-serif" font-weight="900" font-size="10.5" fill="#000000" letter-spacing="-0.4">IMDb</text></svg>`;
+const IMDB_SVG = brandSvg('imdb', 14, 'imdb-svg');
+const IMDB_MINI_SVG = brandSvg('imdb', 11, 'imdb-svg');
 
 export function renderImdbInlineBadge(rating, url, votes, id, media, title, year) {
   if (id && rating != null && !ratingById.has(id)) ratingById.set(id, Number(rating));

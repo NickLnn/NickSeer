@@ -83,9 +83,9 @@ function createCollectionCard(col) {
     badgeHtml = `<span class="col-badge complete">✓ In Library (${total}/${total})</span>`;
   } else if (isPartial) {
     if (unrequested === 0 && pending > 0) {
-      badgeHtml = `<span class="col-badge complete" style="background:rgba(245,197,24,0.88);color:#1a1500;box-shadow:0 2px 8px rgba(245,197,24,0.4);">⏳ ${owned}/${total} in Library · ${pending} Requested</span>`;
+      badgeHtml = `<span class="col-badge complete" style="background:rgba(245,197,24,0.88);color:#1a1500;box-shadow:0 2px 8px rgba(245,197,24,0.4);">${owned}/${total} in Library · ${pending} Requested</span>`;
     } else {
-      badgeHtml = `<span class="col-badge incomplete">⚡ ${owned}/${total} in Library · ${unrequested} Missing</span>`;
+      badgeHtml = `<span class="col-badge incomplete">${owned}/${total} in Library · ${unrequested} Missing</span>`;
     }
   } else {
     badgeHtml = `<span class="col-badge unowned">${total} Movies</span>`;
@@ -182,7 +182,7 @@ export async function openCollectionRequestModal(col) {
         <h3>${col.name}</h3>
       </div>
       <div class="req-body">
-        <div class="req-note bad">⚠️ ${opts.error}</div>
+        <div class="req-note bad">${opts.error}</div>
       </div>
       <div class="req-footer">
         <button class="btn btn-ghost" id="reqCancel">Close</button>
@@ -207,19 +207,19 @@ export async function openCollectionRequestModal(col) {
   cardEl.innerHTML = `
     <div class="req-hero" style="background-image:url(${col.backdrop || col.poster || ''});"></div>
     <div class="req-head">
-      <div class="req-kicker">Batch Franchise Request</div>
+      <div class="req-kicker">Request collection</div>
       <div class="req-name">${col.name}</div>
       <button class="modal-close" id="reqCloseBtn" data-nav>✕</button>
     </div>
 
     <div class="req-body">
       <div class="req-note ${opts.autoApprove ? 'ok' : ''}" style="${opts.autoApprove ? '' : 'background:rgba(245,197,24,.12);color:#f5c518;'}">
-        <span>ℹ️ ${opts.autoApprove ? `All ${missingParts.length} movies will be added to Radarr and monitored automatically.` : `All ${missingParts.length} movies will be submitted for admin approval.`}</span>
+        <span>${opts.autoApprove ? `All ${missingParts.length} movies will be added to Radarr and monitored automatically.` : `All ${missingParts.length} movies will be submitted for admin approval.`}</span>
       </div>
 
       <div class="req-movies-card">
         <div class="req-movies-card-head">
-          <span class="req-movies-icon">🎬</span>
+          <span class="req-movies-icon"></span>
           <span class="req-movies-title">Movies to be requested (${missingParts.length})</span>
         </div>
         <div class="req-movies-list">
@@ -261,7 +261,7 @@ export async function openCollectionRequestModal(col) {
     <div class="req-footer">
       <button class="btn btn-ghost" id="reqCancelBtn">Cancel</button>
       <button class="btn btn-gold" id="reqSubmitAllBtn" style="background:linear-gradient(135deg,#e5a00d,#f5c518);color:#1a1500;font-weight:900;padding:11px 22px;border-radius:11px;box-shadow:0 4px 14px rgba(245,197,24,0.35);">
-        🚀 Request All ${missingParts.length} Movies
+        Request All ${missingParts.length} Movies
       </button>
     </div>
   `;
@@ -299,12 +299,20 @@ export async function openCollectionRequestModal(col) {
     if (res.ok) {
       collectionsCache = null;
       host.classList.add('hidden');
-      toast(`🎉 Successfully requested all ${res.requestedCount} movies for ${col.name}!`);
+      // Posters of these films anywhere on screen, and the movie page.
+      const failed = new Set((res.results || []).filter((x) => x.status === 'error').map((x) => String(x.id)));
+      missingParts.filter((p) => !failed.has(String(p.id))).forEach((p) => {
+        const st = { status: 'requested', label: 'Requested' };
+        if (window.mediaStatusCache) window.mediaStatusCache[p.id] = st;
+        document.querySelectorAll(`.card[data-id="${p.id}"][data-media="movie"]`).forEach((c) => window.applyCardStatus?.(c, st));
+        document.dispatchEvent(new CustomEvent('ns:requested', { detail: { id: p.id, media: 'movie' } }));
+      });
+      toast(`Successfully requested all ${res.requestedCount} movies for ${col.name}!`);
       
       const modal = document.getElementById('modalCard');
       if (modal) {
         modal.querySelectorAll('.btn-part-req').forEach(b => {
-          b.parentElement.innerHTML = `<span class="col-part-pill pending">⏳ Requested</span>`;
+          b.parentElement.innerHTML = `<span class="col-part-pill pending">Requested</span>`;
         });
         const batchBtn = modal.querySelector('#btnRequestCollection');
         if (batchBtn) {
@@ -316,29 +324,37 @@ export async function openCollectionRequestModal(col) {
       }
     } else {
       submitBtn.disabled = false;
-      submitBtn.innerHTML = `🚀 Request All ${missingParts.length} Movies`;
+      submitBtn.innerHTML = `Request All ${missingParts.length} Movies`;
       toast(res.error || 'Failed to request movies', 'bad');
     }
   };
 }
 
-export async function openCollectionModal(collectionId) {
+export async function openCollectionModal(collectionId, name = '') {
   const modal = document.getElementById('modal');
   const cardEl = document.getElementById('modalCard');
   if (!modal || !cardEl) return;
 
+  // Part of the sheet history, so Back returns to the film this was opened from.
+  const sheet = window.nsSheet;
+  const self = { id: collectionId, name };
+  sheet?.enter('collection', self);
   modal.classList.remove('hidden');
   cardEl.innerHTML = '<div style="padding:60px;text-align:center;color:var(--muted)"><span class="sp">⟳</span> Loading Collection…</div>';
   
   const backdrop = document.getElementById('modalBackdrop');
-  if (backdrop) backdrop.onclick = () => modal.classList.add('hidden');
+  const close = () => { if (sheet) sheet.close(); else modal.classList.add('hidden'); };
+  if (backdrop) backdrop.onclick = close;
 
   const col = await api(`/api/discover/collection/${collectionId}`);
+  // Closed, or moved on to another sheet, while this was loading.
+  if (sheet && (modal.classList.contains('hidden') || !sheet.isTop('collection', collectionId))) return;
   if (col.error || !col.name) {
-    cardEl.innerHTML = `<div style="padding:40px">⚠️ Could not load collection: ${escHTML(col.error || 'not found')}</div>`;
+    cardEl.innerHTML = `<div style="padding:40px">Could not load collection: ${escHTML(col.error || 'not found')}</div>`;
     return;
   }
 
+  self.name = col.name;   // for the Back button of a film opened from here
   const parts = Array.isArray(col.parts) ? col.parts : [];
   const total = typeof col.total === 'number' ? col.total : parts.length;
   const owned = typeof col.owned === 'number' ? col.owned : parts.filter(p => p.inLibrary).length;
@@ -371,16 +387,16 @@ export async function openCollectionModal(collectionId) {
     if (p.inLibrary) {
       statusPill = `<span class="col-part-pill in-lib">✓ In library</span>`;
     } else if (p.isPending) {
-      statusPill = `<span class="col-part-pill pending">⏳ Requested</span>`;
+      statusPill = `<span class="col-part-pill pending">Requested</span>`;
     } else {
-      statusPill = `<button class="btn btn-accent btn-part-req" data-id="${p.id}" data-title="${p.title}" data-poster="${p.poster || ''}" data-backdrop="${p.backdrop || ''}">＋ Request</button>`;
+      statusPill = `<button class="btn btn-accent btn-part-req" data-id="${p.id}" data-title="${p.title}" data-poster="${p.poster || ''}" data-backdrop="${p.backdrop || ''}">Request</button>`;
     }
 
     return `
       <div class="col-part-card" data-movie-id="${p.id}">
         <div class="col-part-poster-wrap">
           <img src="${p.poster || '/favicon.svg'}" alt="${p.title}" loading="lazy" decoding="async" />
-          ${p.rating ? `<span class="col-part-rating">★ ${p.rating}</span>` : ''}
+          ${p.rating ? `<span class="col-part-rating">★ ${Number(p.rating).toFixed(1)}</span>` : ''}
         </div>
         <div class="col-part-info">
           <div class="col-part-title" title="${p.title}">${p.title}</div>
@@ -399,7 +415,7 @@ export async function openCollectionModal(collectionId) {
       <div class="col-modal-hero-content">
         <img class="col-modal-poster" src="${col.poster || '/favicon.svg'}" alt="${col.name}" />
         <div class="col-modal-hero-text">
-          <span class="col-badge-hero">🎬 Movie Franchise</span>
+          <span class="col-badge-hero">Movie Franchise</span>
           <h2 class="col-modal-title">${col.name}</h2>
           <div class="col-modal-progress-row">
             <div class="col-modal-progress-bar">
@@ -412,11 +428,11 @@ export async function openCollectionModal(collectionId) {
               <div class="col-complete-msg">✓ Entire Franchise Complete in Library</div>
             ` : unrequestedParts.length > 0 ? `
               <button class="btn btn-gold btn-batch-request" id="btnRequestCollection" data-nav>
-                ➕ Request All (${unrequestedParts.length} Missing)
+                Request All (${unrequestedParts.length} Missing)
               </button>
             ` : `
               <div class="col-complete-msg" style="background:rgba(245,197,24,0.16);border:1px solid rgba(245,197,24,0.4);color:#f5c518;">
-                ⏳ All Remaining Movies Already Requested
+                All Remaining Movies Already Requested
               </div>
             `}
             ${revenuePillHtml}
@@ -437,7 +453,9 @@ export async function openCollectionModal(collectionId) {
     </div>
   `;
 
-  document.getElementById('modalCloseBtn').onclick = () => modal.classList.add('hidden');
+  document.getElementById('modalCloseBtn').onclick = close;
+  sheet?.back(cardEl);
+  sheet?.settle(cardEl);
 
   // Single movie request button opens the standard request modal with resolution/quality profile
   cardEl.querySelectorAll('.btn-part-req').forEach(btn => {
@@ -489,7 +507,7 @@ export async function renderCollectionsView(force = false) {
     <div class="collections-view">
       <div class="collections-header">
         <div class="col-head-left">
-          <h2 class="col-main-title">📦 Movie Collections & Franchises</h2>
+          <h2 class="col-main-title">Movie Collections & Franchises</h2>
           <p class="col-main-sub">Complete your movie sagas — suggestions based on movies in your Plex library with missing sequels & prequels.</p>
         </div>
       </div>
@@ -514,7 +532,7 @@ function renderCollectionsData(container, data) {
       <div class="collections-view">
         <div class="collections-header">
           <div class="col-head-left">
-            <h2 class="col-main-title">📦 Movie Collections & Franchises</h2>
+            <h2 class="col-main-title">Movie Collections & Franchises</h2>
             <p class="col-main-sub">Complete your movie sagas — suggestions based on movies in your Plex library with missing sequels & prequels.</p>
           </div>
         </div>
@@ -533,7 +551,7 @@ function renderCollectionsData(container, data) {
 
   if (data.incomplete && data.incomplete.length) {
     const row = createCollectionRow(
-      '⚡ Incomplete in Your Library',
+      'Incomplete in Your Library',
       'You own parts of these franchises — one click to complete the entire saga!',
       data.incomplete
     );
@@ -542,7 +560,7 @@ function renderCollectionsData(container, data) {
 
   if (data.popular && data.popular.length) {
     const row = createCollectionRow(
-      '🔥 Popular Franchises & Sagas',
+      'Popular Franchises & Sagas',
       'Acclaimed movie collections and complete universes to binge.',
       data.popular
     );

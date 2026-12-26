@@ -92,7 +92,8 @@ router.get('/bootstrap', (req, res) => {
     },
     me: u ? { ok: true, user: u } : { ok: false },
     health: { ok: true, app: c.app.name, configured: !!c.configured },
-    isAdmin: u?.role === 'admin'
+    isAdmin: u?.role === 'admin',
+    ui: { titlePage: c.app?.titlePage === 'classic' ? 'classic' : 'new' }
   });
 });
 

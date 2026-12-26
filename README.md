@@ -30,6 +30,8 @@ A modern, self-hosted discovery hub and request manager for **Plex** & **Jellyfi
 - **Multi-Server Detection:** Seamlessly switches between your owned servers and invited/shared friend servers with instant library section re-scanning.
 - **Selective Library Sync:** Choose exactly which movie and TV libraries to scan for ownership and exclude shared friend libraries.
 - **Universal IMDb & TMDB Badges:** High-contrast yellow `[IMDb]` scores and secondary `[TMDB]` ratings on all posters and detail modals.
+- **Up-to-date IMDb ratings:** scores come from the ratings file IMDb publishes every day, so new releases show theirs too. No key or account is needed. Information courtesy of IMDb (https://www.imdb.com), used with permission, for personal and non-commercial use.
+- **All-time box office rank:** a movie in the worldwide top 20 shows its place, such as #3, beside its revenue. Tap it to open the full top 20 with posters, revenue and what you already have, and request what is missing. The list comes from Box Office Mojo and keeps itself up to date.
 - **Search titles and people:** the search bar finds movies, TV shows, actors and directors. Matching people appear in their own row above the titles — tap one to open their page and filmography.
 
 ### 📱 2. Native Mobile App Experience (PWA) & Cloudflare Ready
@@ -73,6 +75,8 @@ A modern, self-hosted discovery hub and request manager for **Plex** & **Jellyfi
 - **Admin Approvals Queue:** Dedicated tabs (`⏳ Pending`, `✓ Approved`, `✕ Declined`, `All`) with live badge counts and inline request editing (*quality profiles, root folder paths, tags*).
 - **Simple requests for users:** non-admin users pick a quality — **4K Ultra HD**, **Full HD 1080p** or **Any** — and whether it's a Movie or Documentary (TV Series or Docuseries for shows). They see one total of free storage instead of your folders and profiles. NickSeer suggests the matching profile (4K → your 4K HDR profile, 1080p → your 1080p MID profile) and sends documentaries to your documentaries folder; you see the picks as coloured tags in Requests and can change the suggestion before approving.
 
+- **Watchlist requests:** when a Plex friend adds a movie or series to their Plex watchlist, it can appear in your approval queue under their name. You choose who is included in Settings → Watchlist Requests, and nothing downloads until you approve it. Titles you already have, or that were already requested or declined, are skipped. Friends don't need to do anything, as long as their watchlist is visible to friends.
+
 ### 🤖 7. Overseerr API Compatibility & Requestrr Discord Bot
 - **Full `/api/v1` Emulation:** Built-in drop-in Overseerr API compatibility layer allowing tools like **Requestrr** to interact directly with NickSeer.
 - **Requester Attribution:** Maps external user IDs (`X-API-User`) directly to corresponding local NickSeer user accounts.
@@ -80,17 +84,21 @@ A modern, self-hosted discovery hub and request manager for **Plex** & **Jellyfi
 - **Authenticated by default:** both surfaces require a shared secret — see [Connecting Requestrr, Radarr & Sonarr](#-connecting-requestrr-radarr--sonarr).
 
 ### 📊 8. Overseerr Movie & Series Metadata Hub
+- **Movie & Series Page:** full-resolution artwork, the trailer one tap away, and real logos for the streaming service, studios, IMDb, TMDB, Plex, Radarr and Sonarr. One main button: **Open in Plex** when you have the title, **Request** when you don't. Series list every season with what you have, what is requested and a **Request** button for each missing one. A season that is still airing shows how much of it you have, such as *2 of 8 episodes*.
 - **Rich Technical & Financial Data:** Embedded metadata block directly in the details modal showcasing TMDB Status, Formatted Release Date (with ticket icon), Worldwide Revenue, Production Budget, Original Language, Production Country with flag emoji, and Studio name.
-- **Adaptive Layout:** Clean responsive design system integration matching the dark glassmorphic theme across desktop, tablet, and mobile.
-- **Cast & Crew Pages:** tap anyone in a title's cast to open their page — portrait, age and birthplace, a biography you can expand, what you already have of theirs, what they are *known for*, what is *coming up* (with its release date), what is still *in development*, and their latest released work. **See all** opens the full filmography in its own window: every title as a large poster with its IMDb rating, filterable by films, series or "in library", sortable by newest, oldest, top rated, lowest rated or A–Z, and requestable in one tap. Back always returns to where you came from — title, person or filmography — at the spot you left. "Known for" is ranked by real roles: talk-show and guest appearances are left out, and directors and writers lead with the work they made.
+- **One clean design everywhere:** the same lettering, colours and simple layout on every page, from Home and Collections to the request window, Live Streaming, System Info, Settings and sign-in, on desktop, tablet and phone. Prefer the earlier look? An admin can switch all of NickSeer back under *Settings › General › Design*.
+- **Cast & Crew Pages:** tap anyone in a title's cast to open their page. Their photo, age, birthplace and an expandable biography sit beside a grid of everything they have worked on. Tabs switch between what they are *known for*, what you already have, all titles, films, series, what is *coming up* (with its release date, or none yet) and their work *behind the camera*. Every title shows its rating and whether it is in your library or requested, with a **Request** button when it is neither, and lists sort by newest, oldest, most popular, top rated, lowest rated or A–Z. Back returns to the same tab at the spot you left. "Known for" is ranked by real roles: talk-show and guest appearances are left out, and directors and writers lead with the work they made.
 
 ### 🔔 9. Automated Notifications (Telegram & Discord) & Hardware Telemetry
 - **Instant Alerts:** Dispatches rich notification cards to **Telegram** and **Discord** for request events (Pending, Approved, Declined, Available).
 - **Push notifications to your phone:** turn them on from the profile menu. Admins are told about new requests; requesters are told when theirs is approved, declined or available. No third-party service or account is needed. On iPhone this requires the app to be installed to the Home Screen (iOS 16.4 or later).
 - **Host Telemetry & Monitoring:** Live CPU utilization, thermal sensor monitoring, RAM telemetry, and sustained temperature threshold alerts.
+- **Where people are watching from:** the details of a live or past stream show the viewer's approximate place (city, region and country), or *Home* when they are on your own network. It is looked up through your own Tautulli from their internet address, so a VPN or mobile connection can show a different place.
+- **System Info at a glance:** processor, memory, storage and NickSeer itself side by side, and a health list with each service's own logo that says in words when one has a problem.
 - **What's using CPU & RAM:** tap the CPU or RAM card in System Info to see every running container with its CPU share and memory, sorted by CPU or RAM, highest or lowest first. Optional: it needs read access to Docker's statistics (see the commented lines in `docker-compose.yml`).
 
 ### 🎬 10. Movie Collections & Franchise Browser
+- **Collections on the Movie Page:** a film that belongs to a collection shows the whole collection: its artwork, how many of the films you have, every film in release order with its status and rating, and one button to request the missing ones.
 - **Franchise Sagas:** Interactive collection browsing with complete franchise completion tracking and batch requesting.
 
 ### 🗓️ 11. Coming Soon by Streaming Service

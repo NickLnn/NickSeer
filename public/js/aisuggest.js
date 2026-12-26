@@ -89,9 +89,9 @@ async function openDetail(item) {
   cardEl.innerHTML = `<button class="modal-close" data-nav id="aisModalClose">✕</button>${hero}<div class="modal-body">
     <div class="title-row"><h2 class="modal-title">${d.title || ''}</h2><div class="own-badges">${ownBadgesHtml}</div></div>${d.tagline ? `<div class="modal-tagline">${d.tagline}</div>` : ''}
     <div class="modal-meta">${d.year ? `<span>${d.year}</span>` : ''}${d.rating ? `<span style="color:var(--gold)">★ ${d.rating.toFixed(1)}</span>` : ''}<span class="chip">${media === 'tv' ? 'TV' : 'Movie'}</span>${(d.genres || []).slice(0, 3).map((g) => `<span class="chip">${g}</span>`).join('')}${imdbBadge}</div>
-    ${item.why ? `<div class="why-chip" style="position:static;display:inline-block;margin-bottom:12px">✨ ${item.why}</div>` : ''}
+    ${item.why ? `<div class="why-chip" style="position:static;display:inline-block;margin-bottom:12px">${item.why}</div>` : ''}
     <p class="modal-overview">${d.overview || 'No description available.'}</p>
-    <div class="modal-actions"><button class="btn btn-accent" id="aisReq">＋  Request</button>${ytBtn}${imdbBtn}</div></div>`;
+    <div class="modal-actions"><button class="btn btn-accent" id="aisReq">Request</button>${ytBtn}${imdbBtn}</div></div>`;
   
   cardEl.querySelector('#aisModalClose')?.addEventListener('click', closeAllOverlays);
 
@@ -131,7 +131,7 @@ async function render() {
   const root = app(); if (!root) return;
   const seq = ++renderSeq;
   stopPolling();
-  root.innerHTML = `<div id="aisView"><div class="ais-head"><div class="ais-title">🤖 AI Suggestions <span class="ais-badge" id="aisSrc">…</span></div></div><div class="ais-sub" id="aisSub">Building your picks…</div><div class="ais-grid" id="aisGrid">${skeletonCards()}</div></div>`;
+  root.innerHTML = `<div id="aisView"><div class="ais-head"><div class="ais-title">AI Suggestions <span class="ais-badge" id="aisSrc">…</span></div></div><div class="ais-sub" id="aisSub">Building your picks…</div><div class="ais-grid" id="aisGrid">${skeletonCards()}</div></div>`;
 
   // Paint what we showed last time while the request is in flight.
   let shown = '';
