@@ -9,18 +9,31 @@ A modern, self-hosted discovery hub and request manager for **Plex** & **Jellyfi
 ## 📸 Screenshots
 
 <p align="center">
-  <img src="docs/screenshots/desktop-home.jpg" alt="NickSeer home screen on desktop: a featured title with its artwork, rating, description and Request button" width="800" />
+  <img src="docs/screenshots/desktop-home.jpg" alt="NickSeer home page on a computer: a featured movie with its artwork, and a row of posters with IMDb ratings and library badges" width="800" /><br />
+  <sub>Home: what is trending, with IMDb ratings and what you already have.</sub>
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/desktop-rows.jpg" alt="Poster rows on desktop showing IMDb ratings and In Library / Requested badges" width="800" />
+  <img src="docs/screenshots/movie-page.jpg" alt="Movie page for Harry Potter and the Philosopher's Stone with poster, trailer button, ratings, facts and its collection" width="800" /><br />
+  <sub>Movie page: trailer, ratings, facts, studio logos and the whole collection.</sub>
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/phone-home.jpg" alt="NickSeer installed as an app on a phone: portrait artwork, bottom tab bar and poster row" width="300" />
+  <img src="docs/screenshots/top-20.jpg" alt="Top 20 of all time window: ranked movies with worldwide revenue, library status and Request buttons" width="800" /><br />
+  <sub>Top 20 of all time: worldwide revenue, what you have, and a button for what you don't.</sub>
 </p>
 
-<sub>Artwork and titles are provided by TMDB and belong to their respective owners.</sub>
+<p align="center">
+  <img src="docs/screenshots/actor-page.jpg" alt="Actor page for Tom Hanks with photo, facts, biography and his movies" width="800" /><br />
+  <sub>Actor page: everything they made, ready to request.</sub>
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/phones.jpg" alt="Three phones showing the NickSeer home page, a movie page and the Top 20 window" width="800" /><br />
+  <sub>On the phone: install it like an app.</sub>
+</p>
+
+<sub>Artwork and titles are provided by TMDB and belong to their respective owners. Library and request status in these pictures is sample data.</sub>
 
 ---
 
