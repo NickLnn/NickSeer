@@ -131,6 +131,7 @@ const SD_CSS = `
   .sd-chip{font-size:11.5px;font-weight:700;padding:4px 10px;border-radius:999px;background:rgba(255,255,255,.09);color:#e3e3ea;}
   .sd-who{display:flex;align-items:center;gap:10px;margin-top:14px;font-size:13.5px;color:#cfd2da;}
   .sd-av{width:34px;height:34px;border-radius:50%;object-fit:cover;background:var(--accent,#e50914);display:grid;place-items:center;font-weight:800;color:#fff;flex:0 0 auto;}
+  .sd-who>span:last-child{min-width:0;overflow-wrap:anywhere;}
   .sd-who b{color:#fff;}
   .sd-body{padding:6px 30px 30px;display:flex;flex-direction:column;gap:18px;}
   .sd-box{background:var(--card,#1a1a24);border:1px solid rgba(255,255,255,.06);border-radius:16px;padding:16px 18px;}
@@ -622,7 +623,10 @@ const LS_CSS = `
     .live-head{padding:8px 16px 4px;}
     .live-sub{margin-left:0;}
     .stat-filters{margin-left:0;}
-    .live-grid{grid-template-columns:1fr;padding:14px 16px 30px;}
+    /* minmax(0,…): a plain 1fr grows to the nowrap title and pushes every card off-screen. */
+    .live-grid{grid-template-columns:minmax(0,1fr);padding:14px 16px 30px;}
+    .live-t{white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;}
+    .live-u,.live-meta{overflow-wrap:anywhere;}
     .stat-cols{padding:14px 16px 30px;}
     .lh-bar{padding:10px 16px 0;}
     .lh-sum{padding:12px 16px 2px;}

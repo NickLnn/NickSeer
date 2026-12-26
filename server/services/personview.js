@@ -41,6 +41,34 @@ function score(c) {
   return votes * quality * weight;
 }
 
+// People worth showing in search results. TMDB matches any part of any name, so
+// "war" or "batman" returns pages of unknown namesakes; keep people with a photo
+// who are actually known for something. TMDB also matches other spellings
+// ("The Rock", "Λάνθιμος"), which the name itself cannot confirm: those are
+// trusted only near the top of TMDB's own ranking.
+const fold = (s) => String(s || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+export function pickPeople(results, query, { img = (x) => x, limit = 12 } = {}) {
+  const q = fold(query);
+  if (q.length < 2) return [];
+  const words = q.split(' ');
+  return (results || []).map((p, i) => {
+    const name = fold(p.name);
+    const parts = name.split(' ');
+    return { p, exact: name === q, named: words.every((w) => parts.some((n) => n.startsWith(w))), rank: i };
+  }).filter(({ p, exact, named, rank }) => {
+    if (p.adult || !p.profile_path) return false;
+    const pop = p.popularity || 0;
+    const votes = (p.known_for || []).reduce((a, k) => a + (k.vote_count || 0), 0);
+    if (exact) return votes > 0;
+    return votes >= 1000 && (named ? pop >= 0.8 : rank < 3 && pop >= 2);
+  }).sort((a, b) => (b.exact - a.exact) || ((b.p.popularity || 0) - (a.p.popularity || 0)))
+    .slice(0, limit)
+    .map(({ p }) => ({
+      id: p.id, name: p.name, department: p.known_for_department || '', photo: img(p.profile_path, 'w342'),
+      knownFor: (p.known_for || []).map((k) => k.title || k.name).filter(Boolean).slice(0, 2)
+    }));
+}
+
 export function buildPersonView(p, { isOwned = () => false, img = (x) => x, today = new Date().toISOString().slice(0, 10) } = {}) {
   const shape = (c, extra = {}) => {
     const media = c.media_type === 'tv' ? 'tv' : 'movie';

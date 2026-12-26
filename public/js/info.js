@@ -11,6 +11,7 @@ let currentSubTab = 'host';
 let hostTimer = null;
 
 function stopHostTimer() {
+  closeUsageSheet();
   if (hostTimer) { clearInterval(hostTimer); hostTimer = null; }
 }
 
@@ -67,6 +68,121 @@ function arrCard(name, q) {
 }
 
 // -------------------------------------------------------------
+// "What's using CPU & RAM" — opened by tapping the CPU or RAM card.
+// One row per running container, sortable by CPU or RAM, highest or lowest
+// first (tap the active button again to flip). Refreshes while open.
+// -------------------------------------------------------------
+let usageTimer = null;
+const usageSort = { key: 'cpu', dir: 'desc' };
+let usageData = null;
+
+function injectUsageStyles() {
+  if (document.getElementById('usage-styles')) return;
+  const st = document.createElement('style'); st.id = 'usage-styles';
+  st.textContent = `
+  .host-usage-open{cursor:pointer;}
+  .host-usage-hint{margin-top:10px;font-size:12px;font-weight:700;color:#6fc3ee;text-align:right;}
+  .usage-sheet{position:fixed;inset:0;z-index:140;display:grid;place-items:center;background:rgba(6,8,14,.78);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);padding:16px;}
+  .usage-box{width:min(640px,100%);max-height:min(82vh,760px);display:flex;flex-direction:column;background:#11141d;border:1px solid rgba(255,255,255,.1);border-radius:18px;box-shadow:0 30px 80px rgba(0,0,0,.6);overflow:hidden;}
+  .usage-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px 18px 10px;}
+  .usage-title{font-size:18px;font-weight:900;color:#fff;margin:0;}
+  .usage-x{border:0;background:rgba(255,255,255,.1);color:#fff;width:34px;height:34px;border-radius:50%;font-size:15px;cursor:pointer;flex:0 0 auto;}
+  .usage-sorts{display:flex;gap:8px;flex-wrap:wrap;padding:0 18px 12px;}
+  .usage-sort{border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.06);color:#c9cfdb;padding:8px 12px;border-radius:999px;font-weight:800;font-size:13px;cursor:pointer;}
+  .usage-sort.on{background:rgba(46,155,214,.22);border-color:rgba(46,155,214,.7);color:#fff;}
+  .usage-body{display:flex;flex-direction:column;min-height:0;}
+  .usage-list{overflow-y:auto;padding:0 10px 6px;-webkit-overflow-scrolling:touch;color-scheme:dark;scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.22) transparent;}
+  .usage-list::-webkit-scrollbar{width:8px;}
+  .usage-list::-webkit-scrollbar-track{background:transparent;}
+  .usage-list::-webkit-scrollbar-thumb{background:rgba(255,255,255,.22);border-radius:8px;}
+  .usage-row{display:grid;grid-template-columns:minmax(0,1fr) 92px 92px;gap:10px;align-items:center;padding:10px 8px;border-top:1px solid rgba(255,255,255,.06);}
+  .usage-row.head{border-top:0;padding:4px 18px;font-size:11px;font-weight:800;letter-spacing:.04em;text-transform:uppercase;color:#8a8f9d;}
+  .usage-name{font-weight:800;color:#f0f3f8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  .usage-img{font-size:11px;color:#8a8f9d;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  .usage-num{text-align:right;font-weight:800;color:#e9ecf3;font-variant-numeric:tabular-nums;font-size:14px;}
+  .usage-bar{height:4px;border-radius:2px;background:rgba(255,255,255,.08);margin-top:5px;overflow:hidden;}
+  .usage-bar i{display:block;height:100%;border-radius:2px;}
+  .usage-foot{padding:10px 18px 14px;font-size:12px;color:#8a8f9d;border-top:1px solid rgba(255,255,255,.06);}
+  .usage-msg{padding:6px 18px 18px;color:#c9cfdb;font-size:14px;line-height:1.5;}
+  .usage-msg code{display:block;margin:8px 0;padding:10px 12px;border-radius:10px;background:rgba(0,0,0,.4);color:#9fe0ff;font-size:12px;white-space:pre-wrap;word-break:break-word;}
+  @media (max-width:480px){.usage-row{grid-template-columns:minmax(0,1fr) 66px 76px;gap:8px;}.usage-num{font-size:13px;}}`;
+  document.head.appendChild(st);
+}
+
+function closeUsageSheet() {
+  if (usageTimer) { clearInterval(usageTimer); usageTimer = null; }
+  document.getElementById('usageSheet')?.remove();
+}
+
+function paintUsage() {
+  const sheet = document.getElementById('usageSheet');
+  if (!sheet) return;
+  const d = usageData;
+  const body = sheet.querySelector('.usage-body');
+  const arrow = (k) => (usageSort.key === k ? (usageSort.dir === 'desc' ? ' ↓ highest first' : ' ↑ lowest first') : '');
+  sheet.querySelectorAll('.usage-sort').forEach((b) => {
+    const k = b.dataset.key;
+    b.classList.toggle('on', usageSort.key === k);
+    b.textContent = (k === 'cpu' ? 'CPU' : 'RAM') + arrow(k);
+  });
+  if (!d) { body.innerHTML = '<div class="usage-msg">Reading container usage…</div>'; return; }
+  if (!d.ok) {
+    body.innerHTML = d.reason === 'not-connected'
+      ? '<div class="usage-msg">NickSeer can\'t see the other containers yet. It needs read access to Docker\'s statistics. Add one of these to NickSeer in <b>docker-compose.yml</b>, then recreate the container:<code>volumes:\n  - /var/run/docker.sock:/var/run/docker.sock:ro</code>or, through a read-only Docker socket proxy:<code>environment:\n  - DOCKER_HOST=tcp://docker-proxy:2375</code></div>'
+      : `<div class="usage-msg">Could not read container usage: ${escHTML(d.error || 'unknown error')}</div>`;
+    return;
+  }
+  const f = usageSort.key === 'cpu' ? 'cpuPercent' : 'memBytes';
+  const rows = [...(d.items || [])].sort((a, b) => (usageSort.dir === 'desc' ? b[f] - a[f] : a[f] - b[f]) || String(a.name).localeCompare(String(b.name)));
+  const maxCpu = Math.max(1, ...rows.map((r) => r.cpuPercent || 0));
+  const maxMem = Math.max(1, ...rows.map((r) => r.memBytes || 0));
+  const keep = body.querySelector('.usage-list')?.scrollTop || 0;
+  body.innerHTML = `
+    <div class="usage-row head"><span>Container</span><span style="text-align:right">CPU</span><span style="text-align:right">RAM</span></div>
+    <div class="usage-list">${rows.map((r) => `
+      <div class="usage-row">
+        <div style="min-width:0"><div class="usage-name">${escHTML(r.name)}</div><div class="usage-img">${escHTML(r.image || '')}</div></div>
+        <div><div class="usage-num">${r.failed ? '—' : (r.cpuPercent || 0).toFixed(1) + '%'}</div><div class="usage-bar"><i style="width:${Math.round(((r.cpuPercent || 0) / maxCpu) * 100)}%;background:#35d07f"></i></div></div>
+        <div><div class="usage-num">${escHTML(r.memText || '—')}</div><div class="usage-bar"><i style="width:${Math.round(((r.memBytes || 0) / maxMem) * 100)}%;background:linear-gradient(90deg,#2E9BD6,#8b5cf6)"></i></div></div>
+      </div>`).join('') || '<div class="usage-msg">No running containers found.</div>'}</div>
+    <div class="usage-foot">${rows.length} running container${rows.length === 1 ? '' : 's'} · CPU is the share of the whole processor · updates every 5 s</div>`;
+  const list = body.querySelector('.usage-list'); if (list) list.scrollTop = keep;
+}
+
+async function openUsageSheet(sortKey) {
+  injectUsageStyles();
+  closeUsageSheet();
+  usageSort.key = sortKey === 'mem' ? 'mem' : 'cpu'; usageSort.dir = 'desc';
+  usageData = null;
+  const sheet = document.createElement('div');
+  sheet.id = 'usageSheet'; sheet.className = 'usage-sheet';
+  sheet.innerHTML = `<div class="usage-box" role="dialog" aria-label="What is using CPU and RAM">
+    <div class="usage-head"><h3 class="usage-title">What's using CPU & RAM</h3><button class="usage-x" data-nav aria-label="Close">✕</button></div>
+    <div class="usage-sorts"><button class="usage-sort" data-nav data-key="cpu"></button><button class="usage-sort" data-nav data-key="mem"></button></div>
+    <div class="usage-body"></div></div>`;
+  document.body.appendChild(sheet);
+  sheet.addEventListener('click', (e) => { if (e.target === sheet) closeUsageSheet(); });
+  sheet.querySelector('.usage-x').addEventListener('click', closeUsageSheet);
+  sheet.querySelectorAll('.usage-sort').forEach((b) => b.addEventListener('click', () => {
+    // Same button again flips highest <-> lowest; the other one starts at highest.
+    if (usageSort.key === b.dataset.key) usageSort.dir = usageSort.dir === 'desc' ? 'asc' : 'desc';
+    else { usageSort.key = b.dataset.key; usageSort.dir = 'desc'; }
+    paintUsage();
+  }));
+  paintUsage();
+  const refresh = async () => {
+    const d = await api('/api/health-detail/usage?_t=' + Date.now());
+    if (!document.getElementById('usageSheet')) return;
+    usageData = (d && typeof d.ok === 'boolean') ? d : { ok: false, reason: 'error', error: (d && d.error) || 'no answer' };
+    paintUsage();
+  };
+  await refresh();
+  if (document.getElementById('usageSheet')) usageTimer = setInterval(refresh, 5000);
+}
+document.addEventListener('nav:back', closeUsageSheet);
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeUsageSheet(); });
+
+// -------------------------------------------------------------
 // Sub-Tab 1: Live Host & Hardware Dashboard
 // -------------------------------------------------------------
 async function renderHostDashboard(container) {
@@ -121,8 +237,8 @@ async function renderHostDashboard(container) {
         </div>
       </div>
 
-      <!-- CPU & Thermal Card -->
-      <div class="status-card host-stat-card" data-nav tabindex="0">
+      <!-- CPU & Thermal Card (tap: what is using CPU & RAM) -->
+      <div class="status-card host-stat-card host-usage-open" data-usage-sort="cpu" role="button" title="Show what is using the CPU" data-nav tabindex="0">
         <div class="status-head" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
           <div style="display:flex;align-items:center;gap:8px;">
             <span class="status-dot ok"></span>
@@ -149,11 +265,12 @@ async function renderHostDashboard(container) {
             <span class="host-info-lbl">Cores & Load</span>
             <span class="host-info-val">${d.cpu.cores} Cores · Load ${d.cpu.loadAvg.join(', ')}</span>
           </div>
+          <div class="host-usage-hint">See what's using it ›</div>
         </div>
       </div>
 
-      <!-- RAM & Memory Card -->
-      <div class="status-card host-stat-card" data-nav tabindex="0">
+      <!-- RAM & Memory Card (tap: what is using CPU & RAM) -->
+      <div class="status-card host-stat-card host-usage-open" data-usage-sort="mem" role="button" title="Show what is using the memory" data-nav tabindex="0">
         <div class="status-head">
           <span class="status-dot ok"></span>
           <span class="status-name" style="font-weight:800;font-size:16px">RAM & Memory</span>
@@ -175,6 +292,7 @@ async function renderHostDashboard(container) {
             <span class="host-info-lbl">Available Memory</span>
             <span class="host-info-val" style="color:#7ef0b0">${d.ram.availableText}</span>
           </div>
+          <div class="host-usage-hint">See what's using it ›</div>
         </div>
       </div>
 
@@ -220,6 +338,17 @@ async function renderHostDashboard(container) {
 
     container.innerHTML = html;
   };
+
+  // The grid is rebuilt every 3 s, so the tap is caught on the container.
+  if (!container.dataset.usageBound) {
+    container.dataset.usageBound = '1';
+    const open = (e) => {
+      const card = e.target.closest && e.target.closest('.host-usage-open');
+      if (card && container.contains(card)) openUsageSheet(card.dataset.usageSort);
+    };
+    container.addEventListener('click', open);
+    container.addEventListener('keydown', (e) => { if ((e.key === 'Enter' || e.key === ' ') && e.target.closest('.host-usage-open')) { e.preventDefault(); open(e); } });
+  }
 
   await updateMetrics();
   stopHostTimer();

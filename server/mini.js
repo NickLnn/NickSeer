@@ -133,7 +133,24 @@ class Router {
 
 class App extends Router {
   listen(port, cb) {
-    const s = http.createServer((q, r) => this._handle(q, r));
+    // _handle is async. Anything it throws outside a route handler — a URL the
+    // WHATWG parser rejects, a malformed %-escape in a path or route param, a
+    // middleware that throws — used to become an unhandled rejection, which
+    // makes Node exit. One bad request from anyone took the whole app down.
+    // Answer that request with an error instead and keep serving.
+    const s = http.createServer((q, r) => {
+      this._handle(q, r).catch((e) => {
+        const bad = e instanceof URIError || e?.code === 'ERR_INVALID_URL';
+        if (!bad) console.warn(`[http] ${q.method} ${q.url} failed: ${e?.message}`);
+        try {
+          if (!r.headersSent) {
+            r.statusCode = bad ? 400 : 500;
+            r.setHeader('Content-Type', 'text/plain; charset=utf-8');
+            r.end(bad ? 'Bad request' : 'Internal error');
+          } else if (!r.writableEnded) r.destroy();
+        } catch { /* socket already gone */ }
+      });
+    });
     s.listen(port, '0.0.0.0', cb);
     return s;
   }
@@ -238,14 +255,18 @@ function decorate(req, res) {
 
 function readJson(req, maxBytes = 1048576) {
   return new Promise((resolve) => {
-    let data = '';
+    // Raw bytes first, decoded ONCE at the end (audit S20). `data += chunk`
+    // decoded each network piece on its own, so a Greek letter (2 bytes in
+    // UTF-8) split between two pieces became "��".
+    const parts = [];
     let size = 0;
     req.on('data', (c) => {
       size += c.length;
       if (size > maxBytes) { req.destroy(); return resolve({}); }
-      data += c;
+      parts.push(c);
     });
     req.on('end', () => {
+      const data = Buffer.concat(parts).toString('utf8');
       if (!data) return resolve({});
       try { resolve(JSON.parse(data)); } catch { resolve({}); }
     });
@@ -254,12 +275,14 @@ function readJson(req, maxBytes = 1048576) {
 }
 
 function runMiddleware(fn, req, res, mountPath, pathname) {
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     if (fn._static) return resolve(serveStatic(fn._root, req, res, mountPath, pathname));
     let nexted = false;
     const next = () => { nexted = true; resolve(false); };
     const ret = fn(req, res, next);
-    if (ret && typeof ret.then === 'function') ret.then(() => { if (!nexted && !res.headersSent) resolve(false); });
+    // An async middleware that rejects used to leave this promise pending
+    // forever (request hangs) AND surface as an unhandled rejection.
+    if (ret && typeof ret.then === 'function') ret.then(() => { if (!nexted && !res.headersSent) resolve(false); }, reject);
     else if (!nexted && !res.headersSent) resolve(false);
   });
 }

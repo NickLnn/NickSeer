@@ -1,5 +1,6 @@
 import { escHTML, hasCache, authToken } from './util.js';
 import { openDetail } from './app.js';
+import { requestPickChips } from './reqquality.js';
 // approvals.js — "Approvals" tab (Seerr-style).
 // Dedicated sub-tabs: [ ⏳ Pending (X) ] and [ ✓ Approved (Y) ] + [ ✕ Declined ] & [ All ].
 // Admins see full details (quality profile, root folder, tags), and an inline Edit panel.
@@ -71,6 +72,8 @@ function injectStyles() {
   .appr-btn{border:0;border-radius:9px;padding:9px 16px;font-weight:800;font-size:13px;cursor:pointer;transition:filter .15s;}
   .appr-btn:hover{filter:brightness(1.15);}
   .appr-ok{background:#35d07f;color:#04150b;} .appr-no{background:rgba(229,9,20,.15);color:#ff9a9a;border:1px solid rgba(229,9,20,.4);}
+  .appr-no.armed{background:#e50914;color:#fff;border-color:#e50914;}
+  .appr-btn:disabled{opacity:.6;cursor:default;filter:none;}
   .appr-edit{background:rgba(46,155,214,.15);color:#5ec4f0;border:1px solid rgba(46,155,214,.3);}
   .appr-empty{padding:80px 40px;text-align:center;color:#9aa0ad;}
   .appr-empty h3{color:#fff;font-size:22px;margin-bottom:8px;}
@@ -119,10 +122,13 @@ function renderMeta(r, kind) {
   const tLabels = tagLabels(r.tags, kind);
   const newTLabels = (r.newTags || []).filter(Boolean);
   const allTags = [...tLabels, ...newTLabels];
-  let html = `<div class="appr-meta">`;
-  html += `<span class="appr-chip"><span class="chip-label">Profile:</span>${pName}</span>`;
-  html += `<span class="appr-chip"><span class="chip-label">Root:</span>${rootLabel}</span>`;
-  if (allTags.length) html += allTags.map((t) => `<span class="appr-chip" style="background:rgba(245,197,24,.1);color:#f5c518;">${t}</span>`).join('');
+  // A simple (non-admin) request: what they picked, and the profile / folder
+  // NickSeer suggested from it — "suggested" until the admin edits it.
+  const sugg = r.suggested ? '<span class="rq-sugg">suggested</span>' : '';
+  let html = `<div class="appr-meta">${requestPickChips(r)}`;
+  html += `<span class="appr-chip"><span class="chip-label">Profile:</span>${escHTML(pName)}${sugg}</span>`;
+  html += `<span class="appr-chip"><span class="chip-label">Root:</span>${escHTML(rootLabel)}${sugg}</span>`;
+  if (allTags.length) html += allTags.map((t) => `<span class="appr-chip" style="background:rgba(245,197,24,.1);color:#f5c518;">${escHTML(t)}</span>`).join('');
   html += `</div>`;
   return html;
 }
@@ -130,15 +136,44 @@ function renderMeta(r, kind) {
 function wireRowActions(list, reqs) {
   // Wire approve/decline
   list.querySelectorAll('[data-approve]').forEach((b) => b.addEventListener('click', async () => {
+    if (b.disabled) return;
+    const title = reqs.find((x) => x.id === b.dataset.approve)?.title || 'Request';
     b.disabled = true; b.textContent = 'Approving…';
     const r = await api(`/api/requests/${b.dataset.approve}/approve`, { method: 'POST' }); document.dispatchEvent(new CustomEvent('requests:changed'));
-    if (r.ok) { toast('Request approved & added to download queue', 'ok'); lastDataSig = ''; render(); }
-    else { b.disabled = false; b.textContent = 'Approve'; toast(r.error || 'failed'); }
+    if (r.ok) { toast(r.exists ? `Approved: ${title} (already in the library)` : `Approved: ${title} — added to the download queue`, 'ok'); lastDataSig = ''; render(); }
+    else {
+      b.disabled = false; b.textContent = 'Approve';
+      toast(`Could not approve "${title}": ${r.error || 'no answer from NickSeer'}`);
+      if (r.stale) { lastDataSig = ''; render(); }   // someone else already decided it
+    }
   }));
-  list.querySelectorAll('[data-decline]').forEach((b) => b.addEventListener('click', async () => {
-    const r = await api(`/api/requests/${b.dataset.decline}/decline`, { method: 'POST' }); document.dispatchEvent(new CustomEvent('requests:changed'));
-    if (r.ok) { toast('Request declined', 'ok'); lastDataSig = ''; render(); }
-  }));
+  // Decline asks once: the first tap arms the button (solid red "Decline?")
+  // for 4 s, the second one declines. A failure is shown and the row restored
+  // (it used to do nothing visible).
+  list.querySelectorAll('[data-decline]').forEach((b) => {
+    let armTimer = null;
+    const disarm = () => { clearTimeout(armTimer); armTimer = null; b.classList.remove('armed'); b.textContent = 'Decline'; };
+    b.addEventListener('click', async () => {
+      if (b.disabled) return;
+      if (!b.classList.contains('armed')) {
+        b.classList.add('armed'); b.textContent = 'Decline?';
+        armTimer = setTimeout(disarm, 4000);
+        return;
+      }
+      clearTimeout(armTimer); armTimer = null;
+      const title = reqs.find((x) => x.id === b.dataset.decline)?.title || 'Request';
+      b.disabled = true; b.textContent = 'Declining…';
+      const r = await api(`/api/requests/${b.dataset.decline}/decline`, { method: 'POST' });
+      document.dispatchEvent(new CustomEvent('requests:changed'));
+      if (r.ok) { toast(`Declined: ${title}`, 'ok'); lastDataSig = ''; render(); }
+      else {
+        b.disabled = false; disarm();
+        toast(`Could not decline "${title}": ${r.error || 'no answer from NickSeer'}`);
+        if (r.stale) { lastDataSig = ''; render(); }   // someone else already decided it
+      }
+    });
+    b.addEventListener('blur', () => { if (b.classList.contains('armed')) disarm(); });
+  });
 
   // Wire detail buttons
   list.querySelectorAll('[data-detailbtn]').forEach((b) => b.addEventListener('click', () => {
@@ -156,11 +191,11 @@ function wireRowActions(list, reqs) {
     if (!rq) return;
     const kind = (rq.media === 'tv' || rq.media === 'show') ? 'sonarr' : 'radarr';
     const opts = optionsCache[kind] || await fetchOptions(rq.media === 'tv' ? 'tv' : 'movie');
-    const profileOpts = (opts.profiles || []).map((p) => `<option value="${p.id}" ${String(p.id) === String(rq.qualityProfileId) ? 'selected' : ''}>${p.name}</option>`).join('');
-    const rootOpts = (opts.rootFolders || []).map((f) => `<option value="${f.path}" ${f.path === rq.rootFolder ? 'selected' : ''}>${f.label}</option>`).join('');
+    const profileOpts = (opts.profiles || []).map((p) => `<option value="${escHTML(p.id)}" ${String(p.id) === String(rq.qualityProfileId) ? 'selected' : ''}>${escHTML(p.name)}</option>`).join('');
+    const rootOpts = (opts.rootFolders || []).map((f) => `<option value="${escHTML(f.path)}" ${f.path === rq.rootFolder ? 'selected' : ''}>${escHTML(f.label)}</option>`).join('');
     const allTags = opts.tags || [];
     const selectedTags = new Set((rq.tags || []).map(String));
-    const tagPills = allTags.map((t) => `<span class="appr-tag-pill ${selectedTags.has(String(t.id)) ? 'selected' : ''}" data-tid="${t.id}">${t.label}</span>`).join('');
+    const tagPills = allTags.map((t) => `<span class="appr-tag-pill ${selectedTags.has(String(t.id)) ? 'selected' : ''}" data-tid="${escHTML(t.id)}">${escHTML(t.label)}</span>`).join('');
     panel.innerHTML = `
       <div class="appr-edit-grid">
         <div class="appr-edit-field"><label>Quality Profile</label><select id="editProfile-${id}">${profileOpts}</select></div>

@@ -97,7 +97,15 @@ router.get('/me', (req, res) => {
 });
 
 // ---- Sign in with Plex ----
+// The Settings switch only hid the button; the endpoints still worked.
+function plexLoginOff(res) {
+  if (load().plexAuth?.enabled !== false) return false;
+  res.status(403).json({ ok: false, error: 'Sign in with Plex is switched off.' });
+  return true;
+}
+
 router.post('/plex/pin', async (req, res) => {
+  if (plexLoginOff(res)) return;
   try {
     const pin = await plexauth.createPin();
     const state = auth.plexPinState(pin.id);
@@ -119,6 +127,7 @@ router.post('/plex/pin', async (req, res) => {
 
 // Poll: once claimed, resolve the account and provision/sign-in a NickSeer user.
 router.get('/plex/check/:id', async (req, res) => {
+  if (plexLoginOff(res)) return;
   try {
     if (!auth.plexPinStateOk(req.params.id, String(req.query.state || ''))) {
       return res.status(403).json({ ok: false, error: 'Sign-in link is not valid — start again.' });
@@ -126,8 +135,17 @@ router.get('/plex/check/:id', async (req, res) => {
     const token = await plexauth.checkPin(req.params.id);
     if (!token) return res.json({ ok: true, pending: true });
     const account = await plexauth.accountFor(token);
-    const { token: appToken, user } = auth.upsertPlexUser(account);
-    res.json({ ok: true, pending: false, token: appToken, user });
+    // Only the server owner and people the server is shared with get in.
+    const access = await plexauth.serverAccess(token);
+    let out;
+    try { out = auth.upsertPlexUser(account, access); }
+    catch (e) {
+      console.warn(`[auth] Plex sign-in refused for "${account.username}": ${e.message}`);
+      // 403: the login screen treats it as final and shows the message (any
+      // other status is retried as a network blip).
+      return res.status(403).json({ ok: false, pending: false, denied: true, error: e.message });
+    }
+    res.json({ ok: true, pending: false, token: out.token, user: out.user });
   } catch (e) { res.status(200).json({ ok: false, error: e.message }); }
 });
 
@@ -145,7 +163,7 @@ router.post('/plex/import', async (req, res) => {
 
     // Query plex.tv friends
     try {
-      const pUrl = 'https://plex.tv/api/v2/friends?X-Plex-Token=' + encodeURIComponent(token);
+      const pUrl = 'https://plex.tv/api/v2/friends';   // token in the header below (S15)
       const friendsRes = await fetch(pUrl, {
         headers: {
           'X-Plex-Token': token,
@@ -161,7 +179,7 @@ router.post('/plex/import', async (req, res) => {
         for (const f of (friends || [])) {
           const name = (f.friendlyName || f.username || f.title || '').trim();
           if (name && !existingUsers.has(name.toLowerCase())) {
-            await auth.createUser({ username: name, password: Math.random().toString(36).slice(-8), role: 'user' });
+            await auth.createUser({ username: name, role: 'user', noPassword: true });   // Plex or passkey sign-in only (audit S6)
             existingUsers.add(name.toLowerCase());
             count++;
           }
@@ -171,15 +189,15 @@ router.post('/plex/import', async (req, res) => {
 
     // Also check PMS shared accounts
     try {
-      const pmsUrl = (curSettings.services?.plex?.url || '').replace(/\/+$/, '') + '/accounts?X-Plex-Token=' + encodeURIComponent(token);
-      const pmsRes = await fetch(pmsUrl, { headers: { 'Accept': 'application/json' }, signal: AbortSignal.timeout(4000) });
+      const pmsUrl = (curSettings.services?.plex?.url || '').replace(/\/+$/, '') + '/accounts';
+      const pmsRes = await fetch(pmsUrl, { headers: { 'Accept': 'application/json', 'X-Plex-Token': token }, signal: AbortSignal.timeout(4000) });
       if (pmsRes.ok) {
         const pmsData = await pmsRes.json();
         const accounts = pmsData?.MediaContainer?.Account || [];
         for (const a of (Array.isArray(accounts) ? accounts : [accounts])) {
           const name = (a.name || a.username || '').trim();
           if (name && !existingUsers.has(name.toLowerCase())) {
-            await auth.createUser({ username: name, password: Math.random().toString(36).slice(-8), role: 'user' });
+            await auth.createUser({ username: name, role: 'user', noPassword: true });   // Plex or passkey sign-in only (audit S6)
             existingUsers.add(name.toLowerCase());
             count++;
           }
@@ -211,7 +229,7 @@ function requireAdmin(req, res) {
 router.get('/users', (req, res) => { if (!requireAdmin(req, res)) return; res.json({ ok: true, enabled: auth.isEnabled(), approvals: !!load().auth?.approvals, users: auth.listUsers() }); });
 router.post('/users', async (req, res) => { if (!requireAdmin(req, res)) return; try { const { username, password, role } = req.body || {}; res.json({ ok: true, user: await auth.createUser({ username, password, role: role === 'admin' ? 'admin' : 'user' }) }); } catch (e) { res.status(200).json({ ok: false, error: e.message }); } });
 router.post('/users/password', async (req, res) => { if (!requireAdmin(req, res)) return; try { const { username, password } = req.body || {}; res.json({ ok: true, user: await auth.setPassword(username, password) }); } catch (e) { res.status(200).json({ ok: false, error: e.message }); } });
-router.post('/users/role', (req, res) => { if (!requireAdmin(req, res)) return; try { const { username, role } = req.body || {}; res.json({ ok: true, user: auth.setRole(username, role === 'admin' ? 'admin' : 'user') }); } catch (e) { res.status(200).json({ ok: false, error: e.message }); } });
+router.post('/users/role', (req, res) => { if (!requireAdmin(req, res)) return; try { const { username, role } = req.body || {}; if (role !== 'admin' && role !== 'user') return res.status(200).json({ ok: false, error: 'role must be admin or user' }); res.json({ ok: true, user: auth.setRole(username, role) }); } catch (e) { res.status(200).json({ ok: false, error: e.message }); } });
 router.post('/users/delete', (req, res) => { if (!requireAdmin(req, res)) return; try { auth.deleteUser((req.body || {}).username); res.json({ ok: true }); } catch (e) { res.status(200).json({ ok: false, error: e.message }); } });
 
 router.post('/enable', (req, res) => {
@@ -220,6 +238,23 @@ router.post('/enable', (req, res) => {
   if (enabled && !auth.hasAnyAdmin()) return res.status(200).json({ ok: false, error: 'Create an admin user first' });
   auth.ensureSecret(); update({ auth: { enabled } });
   res.json({ ok: true, enabled });
+});
+
+// Admin "view as": a real session as a normal user, so the admin sees and
+// requests exactly as that user does (requests go in under that user and wait
+// in the approval queue). Only a real admin session may start one — not
+// another view-as session — and only for a non-admin account.
+router.post('/act-as', (req, res) => {
+  if (!auth.isEnabled()) return res.status(200).json({ ok: false, error: 'Login is switched off.' });
+  const tok = (req.headers['authorization'] || '').replace(/^Bearer\s+/i, '');
+  const me = auth.verifyToken(tok);
+  if (!me || me.role !== 'admin' || me.actingAdmin) return res.status(403).json({ ok: false, error: 'Admin only' });
+  const target = auth.findUser(String((req.body || {}).username || ''));
+  if (!target) return res.status(200).json({ ok: false, error: 'No such account.' });
+  if ((target.role || 'user') === 'admin') return res.status(200).json({ ok: false, error: 'That account is an admin.' });
+  const admin = auth.findUser(me.username);
+  console.log(`[auth] ${admin.username} is viewing as ${target.username}`);
+  res.json({ ok: true, token: auth.makeActAsToken(target, admin), user: { username: target.username, role: target.role || 'user', actingAdmin: admin.username } });
 });
 
 // Toggle the "admin approves requests" workflow.

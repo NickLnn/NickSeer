@@ -57,6 +57,41 @@ export async function accountFor(token) {
   };
 }
 
+// Step 4 — does this Plex account have access to OUR Plex server?
+//
+// Sign in with Plex used to accept ANY Plex account: plex.tv only proves who
+// someone is, not that they have anything to do with this server. Now the
+// account's own server list (plex.tv/resources, asked with THEIR token) must
+// contain this server's machineIdentifier.
+//   { verified: true,  member, owner }   plex.tv answered
+//   { verified: false, reason }          could not check (server not set up,
+//                                        Plex or plex.tv unreachable)
+let machine = { url: '', id: '', at: 0 };
+async function machineId() {
+  const base = String(load().services?.plex?.url || '').replace(/\/+$/, '');
+  if (!base) throw new Error('The Plex server is not set up in Settings yet.');
+  if (machine.id && machine.url === base && Date.now() - machine.at < 6 * 3600 * 1000) return machine.id;
+  // /identity needs no token and returns only the server's public identifier.
+  const res = await fetch(`${base}/identity`, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(6000) });
+  if (!res.ok) throw new Error(`plex identity ${res.status}`);
+  const id = String((await res.json())?.MediaContainer?.machineIdentifier || '');
+  if (!id) throw new Error('plex identity: no machineIdentifier');
+  machine = { url: base, id, at: Date.now() };
+  return id;
+}
+
+export async function serverAccess(token) {
+  let id;
+  try { id = await machineId(); } catch (e) { return { verified: false, reason: e.message }; }
+  try {
+    const res = await fetch(`${PLEX_API}/resources?includeHttps=1&includeRelay=0`, { headers: { ...headers(), 'X-Plex-Token': token }, signal: AbortSignal.timeout(8000) });
+    if (!res.ok) return { verified: false, reason: `plex resources ${res.status}` };
+    const list = await res.json();
+    const mine = (Array.isArray(list) ? list : []).find((r) => String(r.clientIdentifier || '') === id && String(r.provides || '').split(',').includes('server'));
+    return { verified: true, member: !!mine, owner: !!(mine && mine.owned === true) };
+  } catch (e) { return { verified: false, reason: e.message }; }
+}
+
 // Build the hosted auth URL the browser must visit.
 export function authUrl(code, forwardUrl) {
   const params = new URLSearchParams();
@@ -67,4 +102,4 @@ export function authUrl(code, forwardUrl) {
   return `https://app.plex.tv/auth#?${params.toString()}`;
 }
 
-export default { createPin, checkPin, accountFor, authUrl, clientId };
+export default { createPin, checkPin, accountFor, serverAccess, authUrl, clientId };

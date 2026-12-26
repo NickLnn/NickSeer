@@ -31,11 +31,29 @@ router.get('/plex', async (req, res) => {
 });
 
 // Force a Plex-side scan of all movie/show sections, then re-read fresh.
+//
+// Admin only (enforced in index.js / guard.js). Also limited (audit S18):
+// a scan makes Plex walk every movie and show folder on disk, so taps while
+// one is running share it, and a new one starts at most once per SCAN_GAP_MS.
+const SCAN_GAP_MS = 2 * 60 * 1000;
+let scanRunning = null;
+let lastScan = { at: 0, result: null };
 router.post('/plex/sync', async (req, res) => {
   const c = load();
   if (!c.services.plex?.url || !c.services.plex?.token) return res.status(200).json({ ok: false, error: 'plex not configured' });
-  try { res.json(await plex.forceScan()); }
-  catch (e) { res.status(200).json({ ok: false, error: e.message }); }
+  const wait = lastScan.at + SCAN_GAP_MS - Date.now();
+  if (!scanRunning && wait > 0 && lastScan.result) {
+    const secs = Math.ceil(wait / 1000);
+    return res.json({ ...lastScan.result, recent: true, retryInSec: secs, message: `Plex was asked to scan moments ago — it is still working. You can start another in ${secs >= 60 ? Math.ceil(secs / 60) + ' min' : secs + ' s'}.` });
+  }
+  try {
+    if (!scanRunning) {
+      scanRunning = plex.forceScan()
+        .then((r) => { lastScan = { at: Date.now(), result: r }; return r; })
+        .finally(() => { scanRunning = null; });
+    }
+    res.json(await scanRunning);
+  } catch (e) { res.status(200).json({ ok: false, error: e.message }); }
 });
 
 function summarizeArr(q) {

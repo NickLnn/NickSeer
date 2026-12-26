@@ -36,7 +36,7 @@ async function buildCard(grid) {
     body.innerHTML = (secs.length ? libHtml(secs) : '<div class="row-sub">No movie/show libraries.</div>') + `<div class="plex-scanline">Last scanned ${fmtAgo(d.scannedAt)} · ${secs.reduce((a, s) => a + (s.matched || 0), 0)} matched titles</div>`;
     if (!card.querySelector('.plex-sync')) {
       const btn = document.createElement('button'); btn.className = 'plex-sync'; btn.setAttribute('data-nav', ''); btn.innerHTML = '⟳ Sync now';
-      btn.onclick = async () => { btn.disabled = true; btn.innerHTML = '<span class="sp">⟳</span> Syncing Plex…'; try { const r = await fetch('/api/status/plex/sync', { method: 'POST', headers: authHeaders() }).then((x) => x.json()); if (r.ok) { paint(r.detail || await fetch('/api/status/plex', { headers: authHeaders() }).then((x) => x.json())); toastLite('Plex sync triggered'); } else toastLite(r.error || 'Sync failed'); } catch (e) { toastLite(e.message); } btn.disabled = false; btn.innerHTML = '⟳ Sync now'; if (!card.querySelector('.plex-sync')) body.appendChild(btn); };
+      btn.onclick = async () => { btn.disabled = true; btn.innerHTML = '<span class="sp">⟳</span> Syncing Plex…'; try { const r = await fetch('/api/status/plex/sync', { method: 'POST', headers: authHeaders() }).then((x) => x.json()); if (r.ok) { paint(r.detail || await fetch('/api/status/plex', { headers: authHeaders() }).then((x) => x.json())); toastLite(r.recent ? r.message : 'Plex sync triggered'); } else toastLite(r.error || 'Sync failed'); } catch (e) { toastLite(e.message); } btn.disabled = false; btn.innerHTML = '⟳ Sync now'; if (!card.querySelector('.plex-sync')) body.appendChild(btn); };
       body.appendChild(btn);
     }
   };

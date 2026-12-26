@@ -41,12 +41,26 @@ export const recommendations = (media, id) => tmdb(`/${media}/${id}/recommendati
 export const similar = (media, id) => tmdb(`/${media}/${id}/similar`);
 export const videos = (media, id) => tmdb(`/${media}/${id}/videos`);
 export const search = (query, media = 'multi') => tmdb(`/search/${media}`, { query });
+// Search for a title as Plex/Tautulli names it. Plex adds the year to tell
+// namesakes apart ("Trinity (2026)"), and TMDB finds nothing for that text, so
+// the year is taken off and used as a filter instead.
+export async function searchTitle(title, media = 'multi') {
+  const m = /^(.+?)\s*\((\d{4})\)$/.exec(String(title || '').trim());
+  if (!m) return (await search(title, media)).results || [];
+  const field = media === 'tv' ? 'first_air_date_year' : media === 'movie' ? 'primary_release_year' : null;
+  if (field) {
+    const hits = (await tmdb(`/search/${media}`, { query: m[1], [field]: m[2] })).results || [];
+    if (hits.length) return hits;
+  }
+  return (await search(m[1], media)).results || [];
+}
 export const find = (externalId, source = 'tvdb_id') => tmdb(`/find/${externalId}`, { external_source: source });
 export const discover = (media, params) => tmdb(`/discover/${media}`, params);
 export const genres = (media) => tmdb(`/genre/${media}/list`);
 export const externalIds = (media, id) => tmdb(`/${media}/${id}/external_ids`);
 export const person = (id) => tmdb(`/person/${id}`, { append_to_response: 'combined_credits,external_ids' });
 export const movieBrief = (id) => tmdb(`/movie/${id}`);
+export const collection = (id) => tmdb(`/collection/${id}`);
 export const watchProviders = (media, region) => tmdb(`/watch/providers/${media}`, { watch_region: region || 'US' });
 
 export async function trailerKey(media, id) {
@@ -247,4 +261,4 @@ export async function comingSoonCinema(media = 'movie', limit = 24) {
   return { items: (d.results || []).slice(0, limit) };
 }
 
-export default { test, trending, popular, topRated, details, recommendations, similar, videos, search, find, discover, genres, externalIds, person, movieBrief, watchProviders, trailerKey, img, imdbTop, topByProvider, providerId, newlyAdded, inCinemasTop, comingSoonCinema, comingSoonProvider, STREAMING };
+export default { collection, test, trending, popular, topRated, details, recommendations, similar, videos, search, searchTitle, find, discover, genres, externalIds, person, movieBrief, watchProviders, trailerKey, img, imdbTop, topByProvider, providerId, newlyAdded, inCinemasTop, comingSoonCinema, comingSoonProvider, STREAMING };

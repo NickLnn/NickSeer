@@ -16,7 +16,8 @@ async function call(mode, params = {}) {
   url.searchParams.set('output', 'json');
   url.searchParams.set('mode', mode);
   for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
-  const res = await fetch(url);
+  // A frozen SABnzbd used to hang every caller (System Info) with no limit (audit S12).
+  const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
   if (!res.ok) throw new Error(`sabnzbd ${res.status}: ${await res.text()}`);
   return res.json();
 }

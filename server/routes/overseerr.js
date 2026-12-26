@@ -1,5 +1,6 @@
 import express from '../mini.js';
 import { logDirect, roleOf } from '../lib/requestlog.js';
+import { normalizeSeasons } from '../lib/seasons.js';
 import { load, setRequests } from '../config.js';
 import crypto from 'crypto';
 import auth from '../services/auth.js';
@@ -99,12 +100,13 @@ router.get('/service/sonarr/:id', (req, res) => {
 
 // 3. User Mock
 router.get('/user', (req, res) => {
-  const { auth } = load();
-  const users = auth?.users || [];
-  
+  // Permanent ids (auth.ensureRequestrrIds) — never the list position, which
+  // shifted every later account whenever one was deleted (audit S3).
+  const users = auth.ensureRequestrrIds();
+
   // Format as Overseerr users. Permissions: 2 = Admin, 32 = Auto-Approve, 4 = Request
-  const results = users.map((u, i) => ({
-    id: i + 1,
+  const results = users.map((u) => ({
+    id: u.rid,
     email: u.username + '@nickseer.local',
     username: u.username,
     plexUsername: u.username,
@@ -130,10 +132,14 @@ router.get('/user', (req, res) => {
 });
 
 router.get('/user/:id', (req, res) => {
+  // The account behind that permanent id; the old generic answer is kept for
+  // an id that matches nobody, so Requestrr's checks behave as before.
+  const u = auth.findByRequestrrId(req.params.id);
   res.json({
     id: Number(req.params.id) || 1,
-    email: 'admin@nickseer.local',
-    username: 'admin',
+    email: (u ? u.username : 'admin') + '@nickseer.local',
+    username: u ? u.username : 'admin',
+    plexUsername: u ? u.username : 'admin',
     permissions: 2 | 32 | 4,
     settings: {}
   });
@@ -184,7 +190,9 @@ router.get('/search', async (req, res) => {
           const results = seriesList.map(s => {
             const pImg = s.images?.find(x => x.coverType === 'poster') || s.images?.[0];
             return {
-              id: Number(tvdbId),
+              // TMDB has no id for this show. A bare TVDB number here would be
+              // read back as a TMDB id; -<tvdbId> cannot be (see resolveTvIds).
+              id: -Number(tvdbId),
               title: s.title || '',
               name: s.title || '',
               posterPath: pImg?.remoteUrl || pImg?.url || '',
@@ -236,6 +244,82 @@ router.get('/search', async (req, res) => {
   }
 });
 
+// ---------------------------------------------------------------------------
+// Which series does a number from Requestrr mean?
+// ---------------------------------------------------------------------------
+// Requestrr only speaks Seerr. It never invents an id: it echoes back the `id`
+// this mock gave it — search result -> GET /tv/<id> -> POST /request
+// { mediaId: <id>, mediaType: "tv" } (its field is called TheTvDbId, but it is
+// just `jsonMedia.Id`). The ids this mock hands out are TMDB ids, as in Seerr.
+//
+// Both /tv/:id and /request used to try the number as a TVDB id FIRST. TMDB
+// and TVDB numbers overlap, so a show whose TMDB id is also another show's
+// TVDB id came back as that other show ("Dexter: Resurrection", TMDB 259909,
+// was answered with "Debra!", TVDB 259909). Measured 2026-11-14: 9 of 59
+// well-known series.
+//
+// Now:
+//   positive number   TMDB id first; TVDB only if TMDB has no such series
+//   negative number   -<tvdbId>: the one case where this mock has no TMDB id
+//                     to hand out (a `tvdb:` search TMDB does not know, found
+//                     through Sonarr). Unambiguous when it comes back.
+//   explicit tvdbId   (body field) is a TVDB id
+//   tvdbFirst         legacy non-Seerr callers that say mediaType "series" /
+//                     "show" and put a TVDB id in mediaId (2026-09-02 notes)
+// Returns { tmdbId, tvdbId, data?, brief? }; ids are null when unknown.
+async function resolveTvIds(rawId, { tvdbId = null, tvdbFirst = false } = {}) {
+  const byTvdb = async (id) => {
+    try {
+      const m = (await tmdb.find(id, 'tvdb_id'))?.tv_results?.[0];
+      return m ? { tmdbId: m.id, tvdbId: Number(id), brief: m } : null;
+    } catch (e) { console.warn('[overseerr] tmdb.find by tvdb_id failed:', e.message); return null; }
+  };
+  const byTmdb = async (id) => {
+    try {
+      const d = await tmdb.details('tv', id);
+      return d && d.id ? { tmdbId: d.id, tvdbId: d.external_ids?.tvdb_id ? Number(d.external_ids.tvdb_id) : null, data: d, brief: d } : null;
+    } catch { return null; }   // 404: no series with that TMDB id
+  };
+  const n = Number(rawId);
+  const explicit = Number(tvdbId);
+  if (explicit > 0) {
+    const hit = await byTvdb(explicit);
+    if (hit) return hit;
+    // TMDB does not know that TVDB id; a different, positive mediaId can still be a TMDB id.
+    if (n > 0 && n !== explicit) { const t = await byTmdb(n); if (t) return { ...t, tvdbId: t.tvdbId || explicit }; }
+    return { tmdbId: null, tvdbId: explicit };
+  }
+  if (n < 0) return (await byTvdb(-n)) || { tmdbId: null, tvdbId: -n };
+  if (!(n > 0)) return { tmdbId: null, tvdbId: null };
+  for (const f of (tvdbFirst ? [byTvdb, byTmdb] : [byTmdb, byTvdb])) {
+    const hit = await f(n);
+    if (hit) return hit;
+  }
+  return { tmdbId: null, tvdbId: null };
+}
+
+// A series TMDB does not know, described from Sonarr, in TMDB's field names so
+// the rest of getMediaInfo can treat it the same. Its id is -<tvdbId>.
+async function sonarrOnlySeries(tvdbId) {
+  try {
+    const found = await arr.lookup('sonarr', null, { tvdbId });
+    const s = Array.isArray(found) ? found[0] : found;
+    if (!s) return null;
+    return {
+      id: -Number(tvdbId),
+      name: s.title || '',
+      overview: s.overview || '',
+      first_air_date: s.year ? `${s.year}-01-01` : '',
+      status: s.status || '',
+      poster_path: '',
+      backdrop_path: '',
+      networks: s.network ? [{ id: 0, name: s.network }] : [],
+      seasons: (s.seasons || []).map((sn) => ({ id: sn.seasonNumber, season_number: sn.seasonNumber, episode_count: sn.statistics?.totalEpisodeCount || 0, name: sn.seasonNumber === 0 ? 'Specials' : `Season ${sn.seasonNumber}` })),
+      external_ids: { tvdb_id: Number(tvdbId) }
+    };
+  } catch { return null; }
+}
+
 // 5. Media Info (Movie / TV)
 const getMediaInfo = async (media, id) => {
   try {
@@ -246,32 +330,13 @@ const getMediaInfo = async (media, id) => {
     let tvdbId = null;
 
     if (media === 'tv') {
-      // First check if numericId matches a known TVDB ID via tmdb.find
-      try {
-        const tmdbRes = await tmdb.find(numericId, 'tvdb_id');
-        if (tmdbRes?.tv_results?.length) {
-          const match = tmdbRes.tv_results[0];
-          data = await tmdb.details('tv', match.id).catch(() => match);
-          tvdbId = numericId;
-        }
-      } catch {}
-    }
-
-    if (!data) {
-      try {
-        data = await tmdb.details(media, numericId);
-      } catch (e) {
-        // If TMDB lookup failed for TV, check if id was actually a TVDB ID
-        if (media === 'tv') {
-          try {
-            const tmdbRes = await tmdb.find(numericId, 'tvdb_id');
-            if (tmdbRes?.tv_results?.length) {
-              data = await tmdb.details('tv', tmdbRes.tv_results[0].id);
-              tvdbId = numericId;
-            }
-          } catch {}
-        }
-      }
+      const r = await resolveTvIds(numericId);
+      tvdbId = r.tvdbId || null;
+      if (r.data) data = r.data;
+      else if (r.tmdbId) data = await tmdb.details('tv', r.tmdbId).catch(() => r.brief || null);
+      else if (r.tvdbId) data = await sonarrOnlySeries(r.tvdbId);
+    } else {
+      try { data = await tmdb.details(media, numericId); } catch { /* not found */ }
     }
     if (!data) return null;
 
@@ -282,14 +347,14 @@ const getMediaInfo = async (media, id) => {
     let map = {};
     try {
       const plexSvc = (await import('../services/plex.js')).default;
-      if (typeof plexSvc.libraryMapSync === 'function') {
-        map = plexSvc.libraryMapSync();
-      } else if (typeof plexSvc.libraryMap === 'function') {
-        map = await plexSvc.libraryMap(true);
-      }
+      // Was `libraryMap(true)` (libraryMapSync never existed, so the fallback
+      // always ran): a FORCED full Plex rescan on every Requestrr lookup.
+      map = await plexSvc.libraryMap();
     } catch (e) {}
 
-    if (map[`${media}:${data.id}`]) {
+    // Same rule as the app (plex.isMediaInLibrary), audit S10.
+    const plexMod = (await import('../services/plex.js')).default;
+    if (plexMod.isMediaInLibrary(map, { id: data.id, media, title: data.title || data.name, originalTitle: data.original_title || data.original_name, year: (data.release_date || data.first_air_date || '').slice(0, 4), imdbId: data.external_ids?.imdb_id, tvdbId: data.external_ids?.tvdb_id || tvdbId })) {
       status = 5; // Available
     }
 
@@ -299,11 +364,13 @@ const getMediaInfo = async (media, id) => {
 
     // Match any existing requests in NickSeer queue
     const allRequests = cfg.requests || [];
-    const matchingRequests = allRequests.filter(r => 
+    // By namespace only: a TMDB id is compared with stored TMDB ids, a TVDB id
+    // with stored TVDB ids. (It also compared the raw number with stored TVDB
+    // ids, which matched other shows' requests.)
+    const matchingRequests = allRequests.filter(r =>
       r.media === media && (
-        (data.id && String(r.tmdbId) === String(data.id)) ||
-        (tvdbId && String(r.tvdbId) === String(tvdbId)) ||
-        (numericId && String(r.tvdbId) === String(numericId))
+        (data.id > 0 && String(r.tmdbId) === String(data.id)) ||
+        (tvdbId && String(r.tvdbId) === String(tvdbId))
       )
     );
 
@@ -319,9 +386,9 @@ const getMediaInfo = async (media, id) => {
     const mappedRequests = matchingRequests.map((r, idx) => ({
       id: idx + 1,
       status: r.status === 'approved' ? 2 : r.status === 'declined' ? 3 : 1, // MediaRequestStatus
-      seasons: (r.seasons || []).map(s => ({
-        id: typeof s === 'object' ? (s.id ?? 1) : Number(s),
-        seasonNumber: typeof s === 'object' ? (s.seasonNumber ?? s.id ?? 1) : Number(s),
+      seasons: normalizeSeasons(r.seasons).map(n => ({
+        id: n,
+        seasonNumber: n,
         status: r.status === 'approved' ? 5 : 2
       }))
     }));
@@ -330,7 +397,7 @@ const getMediaInfo = async (media, id) => {
     const reqSeasonNumbers = new Set(
       matchingRequests
         .filter(r => r.status === 'pending' || r.status === 'approved')
-        .flatMap(r => (r.seasons || []).map(s => typeof s === 'object' ? (s.seasonNumber ?? s.id) : Number(s)))
+        .flatMap(r => normalizeSeasons(r.seasons))
     );
 
     const title = data.title || data.name || '';
@@ -427,13 +494,22 @@ function mustQueue(c, isAdmin) {
 // 6. Request
 router.post('/request', async (req, res) => {
   let { mediaType, mediaId, seasons, tvdbId, title: bodyTitle, poster: bodyPoster } = req.body || {};
+  // "all", numbers, numeric strings or {seasonNumber} objects -> number[].
+  // Empty means every season. See lib/seasons.js.
+  seasons = normalizeSeasons(seasons);
+  // These are stored and later rendered/notified; only strings are meaningful.
+  if (typeof bodyTitle !== 'string') bodyTitle = '';
+  if (typeof bodyPoster !== 'string') bodyPoster = '';
   
   // Support payload aliases
   mediaType = mediaType || req.body?.media_type || req.body?.type;
   mediaId = mediaId ?? req.body?.media_id ?? req.body?.tmdbId ?? req.body?.tmdb_id ?? req.body?.id;
   tvdbId = tvdbId ?? req.body?.tvdb_id ?? req.body?.theTvDbId ?? req.body?.thetvdbId;
 
-  // Requestrr / external requesters might send variants of media types
+  // Requestrr / external requesters might send variants of media types.
+  // "series" / "show" is not Seerr's dialect (Requestrr says "tv"); callers
+  // that use it put a TVDB id in mediaId, so that order is kept for them.
+  const legacyTvdbFirst = mediaType === 'series' || mediaType === 'show';
   if (mediaType === 'series' || mediaType === 'show') mediaType = 'tv';
   if (mediaType === 'movies') mediaType = 'movie';
 
@@ -449,11 +525,9 @@ router.post('/request', async (req, res) => {
   
   const cfg = load();
   if (xApiUser) {
-    const users = cfg.auth?.users || [];
-    // ID is index + 1
-    const idx = Number(xApiUser) - 1;
-    if (idx >= 0 && idx < users.length) {
-      userObj = users[idx];
+    // Permanent id (was the list position, index + 1 — see auth.ensureRequestrrIds).
+    userObj = auth.findByRequestrrId(xApiUser);
+    if (userObj) {
       username = userObj.username;
     } else {
       username = `Requestrr User #${xApiUser}`;
@@ -462,52 +536,27 @@ router.post('/request', async (req, res) => {
 
   let title = bodyTitle || (mediaType === 'tv' ? `TV Show (ID: ${mediaId})` : `Movie (ID: ${mediaId})`);
   let poster = bodyPoster || req.body?.posterPath || req.body?.banner || '';
+  if (typeof poster !== 'string') poster = '';
   let resolvedTmdbId = null;
   let resolvedTvdbId = tvdbId ? Number(tvdbId) : null;
 
   if (mediaType === 'tv') {
-    // 1. Try resolving via tvdb_id on TMDB if candidate TVDB id exists
-    const candidateTvdb = resolvedTvdbId || (Number(mediaId) > 0 ? Number(mediaId) : null);
-    if (candidateTvdb) {
-      try {
-        const findRes = await tmdb.find(candidateTvdb, 'tvdb_id');
-        if (findRes?.tv_results?.length) {
-          const match = findRes.tv_results[0];
-          resolvedTmdbId = match.id;
-          resolvedTvdbId = candidateTvdb;
-          title = match.name || match.title || title;
-          if (!poster && match.poster_path) {
-            poster = tmdb.img(match.poster_path) || '';
-          }
-        }
-      } catch (e) {
-        console.warn('[overseerr:request] tmdb.find by tvdb_id failed:', e.message);
-      }
+    // 1. Which series is this? Requestrr sends back the id this mock gave it
+    //    (a TMDB id, or -<tvdbId>) — see resolveTvIds. It used to be tried as a
+    //    TVDB id first, which requested a different show whenever the numbers
+    //    overlapped.
+    const found = await resolveTvIds(mediaId, { tvdbId: resolvedTvdbId, tvdbFirst: legacyTvdbFirst });
+    resolvedTmdbId = found.tmdbId || null;
+    resolvedTvdbId = found.tvdbId || resolvedTvdbId;
+    if (found.brief) {
+      title = found.brief.name || found.brief.title || title;
+      if (!poster && found.brief.poster_path) poster = tmdb.img(found.brief.poster_path) || '';
     }
 
-    // 2. If not yet resolved or poster still empty, check tmdb.details
-    if (!resolvedTmdbId) {
-      try {
-        const tmdbData = await tmdb.details('tv', mediaId);
-        if (tmdbData) {
-          resolvedTmdbId = tmdbData.id;
-          title = tmdbData.name || tmdbData.title || title;
-          if (!poster && tmdbData.poster_path) {
-            poster = tmdb.img(tmdbData.poster_path) || '';
-          }
-          if (!resolvedTvdbId && tmdbData.external_ids?.tvdb_id) {
-            resolvedTvdbId = Number(tmdbData.external_ids.tvdb_id);
-          }
-        }
-      } catch (e) {
-        console.warn('[overseerr:request] tmdb.details tv failed:', e.message);
-      }
-    }
-
-    // 3. If poster is still empty, query Sonarr for TVDB artwork
+    // 2. If poster is still empty, query Sonarr for TVDB artwork
     if (!poster) {
       try {
-        const sonarrMatch = await arr.lookup('sonarr', resolvedTmdbId || mediaId, { tvdbId: resolvedTvdbId }).catch(() => null);
+        const sonarrMatch = await arr.lookup('sonarr', resolvedTmdbId || (Number(mediaId) > 0 ? mediaId : null), { tvdbId: resolvedTvdbId }).catch(() => null);
         const seriesItem = Array.isArray(sonarrMatch) ? sonarrMatch[0] : sonarrMatch;
         if (seriesItem) {
           if (title.startsWith('TV Show (ID:') || title.startsWith('TMDB ID:')) {
@@ -526,7 +575,10 @@ router.post('/request', async (req, res) => {
       }
     }
 
-    if (!resolvedTmdbId) resolvedTmdbId = Number(mediaId) || mediaId;
+    // Nothing resolved at all (TMDB unreachable): keep the old behaviour and
+    // pass the number on as a TMDB id. Never when a TVDB id is known — a
+    // TVDB-only series has no TMDB id, and -<tvdbId> is not one.
+    if (!resolvedTmdbId && !resolvedTvdbId) resolvedTmdbId = Number(mediaId) || mediaId;
   } else {
     // Movie flow
     resolvedTmdbId = Number(mediaId) || mediaId;
@@ -568,7 +620,7 @@ router.post('/request', async (req, res) => {
       (resolvedTmdbId && r.tmdbId && String(r.tmdbId) === String(resolvedTmdbId)) ||
       (String(r.tmdbId) === String(mediaId))
     ))) {
-      return res.json({ id: Math.floor(Math.random() * 100000), status: 1, media: { tmdbId: resolvedTmdbId, status: 2 } });
+      return res.json({ id: Math.floor(Math.random() * 100000), status: 1, media: { tmdbId: resolvedTmdbId ?? Number(mediaId), status: 2 } });
     }
     
     const rq = {
@@ -588,13 +640,13 @@ router.post('/request', async (req, res) => {
       rootFolder: '',
       tags: [],
       newTags: [],
-      seasons: seasons || []
+      seasons
     };
     
     all.unshift(rq);
     setRequests(all);
     telegram.notify('pending', rq); discord.notify('pending', rq);
-    return res.json({ id: Math.floor(Math.random() * 100000), status: 1, media: { tmdbId: resolvedTmdbId, status: 2 } });
+    return res.json({ id: Math.floor(Math.random() * 100000), status: 1, media: { tmdbId: resolvedTmdbId ?? Number(mediaId), status: 2 } });
   }
   
   // Requestrr requests that bypass the queue used to leave no trace at all —
@@ -607,7 +659,7 @@ router.post('/request', async (req, res) => {
     byRole: userObj ? roleOf(userObj) : 'external',
     source: 'discord',
     external: xApiUser ? String(xApiUser) : null,
-    seasons: seasons || []
+    seasons
   };
   try {
     const idToUse = (mediaType === 'tv' && resolvedTvdbId) ? `tvdb:${resolvedTvdbId}` : resolvedTmdbId;
@@ -615,13 +667,13 @@ router.post('/request', async (req, res) => {
     logDirect(logBase, { kind: 'added', arrId: added?.id });
     telegram.notify('autoApproved', { title, poster, media: mediaType, tmdbId: resolvedTmdbId, tvdbId: resolvedTvdbId, by: username, seasons });
     discord.notify('autoApproved', { title, poster, media: mediaType, tmdbId: resolvedTmdbId, tvdbId: resolvedTvdbId, by: username, seasons });
-    res.json({ id: Math.floor(Math.random() * 100000), status: 2, media: { tmdbId: resolvedTmdbId, status: 5 } }); // 5 = Available
+    res.json({ id: Math.floor(Math.random() * 100000), status: 2, media: { tmdbId: resolvedTmdbId ?? Number(mediaId), status: 5 } }); // 5 = Available
   } catch (e) {
     if (e.message && e.message.toLowerCase().includes('already')) {
       logDirect(logBase, { kind: 'exists' });
-      telegram.notify('available', { title, poster, media: mediaType, tmdbId: resolvedTmdbId, tvdbId: resolvedTvdbId, by: username });
-      discord.notify('available', { title, poster, media: mediaType, tmdbId: resolvedTmdbId, tvdbId: resolvedTvdbId, by: username });
-      return res.json({ id: Math.floor(Math.random() * 100000), status: 2, media: { tmdbId: resolvedTmdbId, status: 3 } }); // 3 = Processing / Available
+      telegram.notify('exists', { title, poster, media: mediaType, tmdbId: resolvedTmdbId, tvdbId: resolvedTvdbId, by: username });
+      discord.notify('exists', { title, poster, media: mediaType, tmdbId: resolvedTmdbId, tvdbId: resolvedTvdbId, by: username });
+      return res.json({ id: Math.floor(Math.random() * 100000), status: 2, media: { tmdbId: resolvedTmdbId ?? Number(mediaId), status: 3 } }); // 3 = Processing / Available
     }
     logDirect(logBase, { kind: 'failed', error: e.message });
     telegram.notify('failed', { title, poster, media: mediaType, tmdbId: resolvedTmdbId, tvdbId: resolvedTvdbId, by: username });
@@ -632,7 +684,7 @@ router.post('/request', async (req, res) => {
 
 // 7. Issue Reporting
 router.post('/issue', (req, res) => {
-  const { mediaId, mediaType, title, issueType, message } = req.body;
+  const { mediaId, mediaType, title, issueType, message } = req.body || {};
   // Dispatch a telegram notification to the admin!
   telegram.notify('issue', { title: title || `TMDB ID: ${mediaId}`, media: mediaType, message, issueType });
   res.json({ id: Math.floor(Math.random() * 100000), status: 1 });

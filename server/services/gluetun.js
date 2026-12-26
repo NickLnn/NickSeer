@@ -19,7 +19,8 @@ function authHeaders(s) {
 
 async function call(pathname) {
   const { base, s } = cfg();
-  const res = await fetch(base + pathname, { headers: authHeaders(s) });
+  // A frozen Gluetun used to hang every caller (System Info) with no limit (audit S12).
+  const res = await fetch(base + pathname, { headers: authHeaders(s), signal: AbortSignal.timeout(8000) });
   if (res.status === 401 || res.status === 403) throw new Error(`${res.status}: Unauthorized — Gluetun needs an API key. Generate one with "docker run --rm qmcgaw/gluetun genkey" and set it on both Gluetun and here.`);
   if (!res.ok) throw new Error(`gluetun ${res.status}: ${await res.text()}`);
   return res.json();

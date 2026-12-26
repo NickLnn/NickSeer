@@ -5,7 +5,7 @@ import tmdb from '../services/tmdb.js';
 import tautulli from '../services/tautulli.js';
 import plex from '../services/plex.js';
 import { aiRerank } from './ai.js';
-import { cached, TTL_DAY } from '../lib/cache.js';
+import { cached, get, ageInfo, TTL_DAY, TTL_HOUR } from '../lib/cache.js';
 import { mapLimit } from '../lib/async.js';
 
 // TMDB tolerates generous bursts; 8 stays well under the rate ceiling while
@@ -33,8 +33,13 @@ export async function getHistory(userId) {
   return { source: 'none', items: [] };
 }
 
-function buildTasteProfile(history) {
-  const { recommendation } = load();
+// title -> weight. A series counts by its best-watched episode, plus a little for
+// every further play; then everything fades with the time since it was last
+// played (half-life 30 days, never below 30%), so last night's show is on Home
+// ahead of one finished months ago.
+// Previously the LATEST play set a series' weight, so stopping halfway through
+// tonight's episode pushed the whole show down, and age did not count at all.
+export function buildTasteProfile(history, { dedupeSeries = load().recommendation.dedupeSeries, now = Date.now() } = {}) {
   const seen = new Map();
   for (const h of history) {
     const key = (h.grandparentTitle || h.title || '').toLowerCase().trim();
@@ -42,17 +47,25 @@ function buildTasteProfile(history) {
     let weight = 1;
     if (h.percentComplete != null) weight = Math.max(0.25, Number(h.percentComplete) / 100);
     if (h.watched === 1) weight = 1;
-    if (recommendation.dedupeSeries && seen.has(key)) seen.set(key, Math.min(2, seen.get(key) + 0.1));
-    else seen.set(key, weight);
+    const e = seen.get(key) || { best: 0, plays: 0, last: 0 };
+    e.best = Math.max(e.best, weight);
+    e.plays += 1;
+    e.last = Math.max(e.last, Number(h.date || h.viewedAt || 0));
+    seen.set(key, e);
   }
-  return seen;
+  const out = new Map();
+  for (const [key, e] of seen) {
+    const base = dedupeSeries ? Math.min(2, e.best + (e.plays - 1) * 0.1) : e.best;
+    const days = e.last ? Math.max(0, now / 1000 - e.last) / 86400 : 0;
+    out.set(key, base * (0.3 + 0.7 * 0.5 ** (days / 30)));
+  }
+  return out;
 }
 
 async function resolve(titleKey, type) {
   try {
     const media = type === 'show' ? 'tv' : 'movie';
-    const res = await tmdb.search(titleKey, media);
-    const hit = (res.results || [])[0];
+    const hit = (await tmdb.searchTitle(titleKey, media))[0];
     if (!hit) return null;
     return { id: hit.id, media, genre_ids: hit.genre_ids || [] };
   } catch { return null; }
@@ -171,9 +184,26 @@ async function compute({ userId, level }) {
 }
 
 // Public entry — cached 24h per user; force bypasses cache.
-export async function recommend({ userId, level, force } = {}) {
-  const key = `recs:${userId || 'default'}:${level || load().recommendation.level}`;
-  return cached(key, TTL_DAY, () => compute({ userId, level }), !!force);
+// A copy older than an hour is still served at once, but rebuilt in the
+// background, so something watched last night is not missing until tomorrow.
+// wait:true (the pre-warm) holds until that rebuild is done, which keeps it to
+// one user at a time.
+export async function recommend({ userId, level, force, wait } = {}) {
+  const useLevel = level || load().recommendation.level;
+  const key = `recs:${userId || 'default'}:${useLevel}`;
+  const produce = () => compute({ userId, level });
+  const old = force ? undefined : get(key);
+  if (old === undefined) return cached(key, TTL_DAY, produce, !!force);
+  // Level 3 asks the AI model on every build, so it is rebuilt less often.
+  const maxAge = useLevel >= 3 ? 6 * TTL_HOUR : TTL_HOUR;
+  if (TTL_DAY - (ageInfo(key)?.expiresIn ?? 0) < maxAge) return old;
+  const job = cached(key, TTL_DAY, async () => {
+    const next = await produce();
+    // No history this time usually means Tautulli is briefly down.
+    if (next.cold && !old.cold) throw new Error('no history returned, keeping the previous rows');
+    return next;
+  }, true).catch((e) => { console.warn(`[recommend] refresh for ${userId || 'default'} failed: ${e.message}`); return old; });
+  return wait ? job : old;
 }
 
 async function safeOwned() {

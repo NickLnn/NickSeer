@@ -1,4 +1,5 @@
 import { escHTML } from './util.js';
+import { simpleRequestHtml, wireSimpleRequest } from './reqquality.js';
 // collections.js — Franchise & Movie Collections Sub-Tab and Modal for NickSeer.
 // Identifies incomplete franchises in user's library and allows one-click batch requesting with profile/folder selection.
 
@@ -232,7 +233,7 @@ export async function openCollectionRequestModal(col) {
         </div>
       </div>
 
-      <div class="req-adv" style="font-size: 15px; margin: 14px 0 10px; color: #f0f7ff; font-weight: 800;">Radarr Settings</div>
+      ${opts.simple ? simpleRequestHtml('movie', opts) : `<div class="req-adv" style="font-size: 15px; margin: 14px 0 10px; color: #f0f7ff; font-weight: 800;">Radarr Settings</div>
 
       <div class="req-grid" style="grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 8px;">
         <div class="req-field">
@@ -254,7 +255,7 @@ export async function openCollectionRequestModal(col) {
           <label>Tags (Optional)</label>
           <div class="tag-picker">${tagChips}</div>
         </div>
-      ` : ''}
+      ` : ''}`}
     </div>
 
     <div class="req-footer">
@@ -272,6 +273,7 @@ export async function openCollectionRequestModal(col) {
     c.onclick = () => c.classList.toggle('selected');
   });
 
+  const simplePick = wireSimpleRequest(cardEl);
   const submitBtn = host.querySelector('#reqSubmitAllBtn');
   submitBtn.onclick = async () => {
     submitBtn.disabled = true;
@@ -288,7 +290,9 @@ export async function openCollectionRequestModal(col) {
         collectionId: col.id,
         qualityProfileId,
         rootFolder,
-        tags: selectedTags
+        tags: selectedTags,
+        // Non-admins: quality + type; the server suggests profile and folder.
+        ...(opts.simple ? simplePick() : {})
       })
     });
 

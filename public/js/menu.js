@@ -32,6 +32,10 @@ function injectStyles() {
   .plexmodal .box{width:min(420px,92vw);background:#12121a;border:1px solid rgba(255,255,255,.1);border-radius:18px;padding:28px;text-align:center;box-shadow:0 30px 80px rgba(0,0,0,.6);}
   .plexmodal h3{margin:0 0 6px;font-size:22px;font-weight:900;} .plexmodal p{color:#9aa0ad;margin:0 0 18px;}
   .plexmodal .btn2{padding:12px 18px;border:0;border-radius:12px;font-weight:800;cursor:pointer;}
+  .va-pill{display:inline-flex;align-items:center;gap:8px;margin-right:10px;padding:7px 8px 7px 12px;border-radius:999px;border:1px solid rgba(255,207,106,.45);background:rgba(229,160,13,.16);color:#ffdc8a;font-weight:700;font-size:13px;white-space:nowrap;}
+  .va-pill b{color:#fff;font-weight:800;}
+  .va-pill button{border:0;border-radius:999px;padding:5px 10px;background:#e5a00d;color:#1b1b1b;font-weight:800;font-size:12px;cursor:pointer;}
+  @media (max-width:640px){.va-pill .va-txt{display:none;}}
   .plexmodal .go{background:#e5a00d;color:#1b1b1b;} .plexmodal .cx{background:rgba(255,255,255,.1);color:#fff;margin-left:8px;}`;
   const st = document.createElement('style'); st.id = 'menu-styles'; st.textContent = css; document.head.appendChild(st);
 }
@@ -51,18 +55,25 @@ async function build() {
 
   const render = async () => {
     const [st, me, push] = await Promise.all([authStatus(), whoami(), pushStatus()]);
-    const pkCount = (me && passkeySupported()) ? await passkeyCount() : -1;
+    const pkCount = (me && !me.actingAdmin && passkeySupported()) ? await passkeyCount() : -1;
     const pushLabel = { on: 'Notifications: On', off: 'Turn on notifications', denied: 'Notifications blocked', 'needs-install': 'Notifications (install app first)' }[push];
     const prof = getProfile();
     const displayName = (me && me.username) || (prof && prof.name) || 'Guest';
-    const sub = me ? (me.role === 'admin' ? '🛡️ Admin' : 'Signed in') : (prof ? 'Profile' : 'Not signed in');
+    // Admin browsing another admin's profile without switching accounts.
+    const browsing = me && me.role === 'admin' && prof && prof.name && prof.name !== 'Everyone' && prof.name.toLowerCase() !== me.username.toLowerCase() ? prof.name : '';
+    const sub = me
+      ? (me.actingAdmin ? `Viewing as this user · ${escHTML(me.actingAdmin)} (admin)`
+        : browsing ? `Browsing ${escHTML(browsing)} · 🛡️ Admin`
+        : me.role === 'admin' ? '🛡️ Admin' : 'Signed in')
+      : (prof ? 'Profile' : 'Not signed in');
     pop.innerHTML = `
-      <div class="pm-head"><div class="pm-av">${initials(displayName)}</div><div><div class="pm-name">${displayName}</div><div class="pm-sub">${sub}</div></div></div>
+      <div class="pm-head"><div class="pm-av">${escHTML(initials(displayName))}</div><div><div class="pm-name">${escHTML(displayName)}</div><div class="pm-sub">${sub}</div></div></div>
+      ${me && me.actingAdmin ? `<button class="pm-item plex" data-nav data-act="back" data-admin="${escHTML(me.actingAdmin)}"><span class="pm-ic">↩</span> Back to ${escHTML(me.actingAdmin)}</button>` : ''}
       ${(!st.enabled || !me || me.role === 'admin') ? '<button class="pm-item" data-nav data-act="switch"><span class="pm-ic">👥</span> Switch profile</button>' : ''}
       <button class="pm-item" data-nav data-act="settings"><span class="pm-ic">⚙</span> Settings</button>
-      ${pushLabel ? `<button class="pm-item" data-nav data-act="push" data-push="${push}"><span class="pm-ic">🔔</span> ${pushLabel}</button>` : ''}
+      ${pushLabel && !(me && me.actingAdmin) ? `<button class="pm-item" data-nav data-act="push" data-push="${push}"><span class="pm-ic">🔔</span> ${pushLabel}</button>` : ''}
       ${pkCount >= 0 ? `<button class="pm-item" data-nav data-act="passkey" data-count="${pkCount}"><span class="pm-ic">🔑</span> ${pkCount ? `${passkeyLabel()} sign-in: On` : `Set up ${passkeyLabel()} sign-in`}</button>` : ''}
-      <button class="pm-item plex" data-nav data-act="plex"><span class="pm-ic">◐</span> Sign in with Plex</button>
+      ${st.plexLogin ? '<button class="pm-item plex" data-nav data-act="plex"><span class="pm-ic">◐</span> Sign in with Plex</button>' : ''}
       <button class="pm-item danger" data-nav data-act="logout"><span class="pm-ic">⎋</span> Log out</button>`;
     pop.querySelectorAll('[data-act]').forEach((b) => b.addEventListener('click', () => act(b.dataset.act, b)));
   };
@@ -70,11 +81,13 @@ async function build() {
   fresh.addEventListener('click', (e) => { e.stopPropagation(); toggle(); });
   document.addEventListener('click', (e) => { if (!wrap.contains(e.target)) pop.classList.add('hidden'); });
   document.addEventListener('nav:back', () => pop.classList.add('hidden'));
+  paintViewAs(wrap);
 }
 
 function act(kind, btn) {
   document.querySelector('.pm-pop')?.classList.add('hidden');
-  if (kind === 'switch') {
+  if (kind === 'back') { backToAdmin(btn && btn.dataset.admin); }
+  else if (kind === 'switch') {
     localStorage.removeItem('nickseer_profile');
     document.dispatchEvent(new CustomEvent('auth:choose-profile'));
   }
@@ -82,6 +95,7 @@ function act(kind, btn) {
     document.getElementById('settingsBtn')?.click();
   }
   else if (kind === 'logout') {
+    localStorage.removeItem('nickseer_admin_token');
     localStorage.removeItem('nickseer_token');
     localStorage.removeItem('nickseer_profile');
     document.dispatchEvent(new CustomEvent('auth:logout'));
@@ -95,6 +109,32 @@ function act(kind, btn) {
   else if (kind === 'passkey') {
     togglePasskey(Number(btn && btn.dataset.count) || 0);
   }
+}
+
+// ---- Admin "view as" ----
+// The admin's own token was kept aside when they picked a normal user's
+// profile (app.js chooseProfile). Put it back; if it is gone, sign in again.
+function backToAdmin(adminName) {
+  const adminTok = localStorage.getItem('nickseer_admin_token');
+  localStorage.removeItem('nickseer_admin_token');
+  localStorage.removeItem('nickseer_profile');
+  if (adminTok) {
+    if (adminName) localStorage.setItem('nickseer_profile', JSON.stringify({ id: adminName, name: adminName }));
+    localStorage.setItem('nickseer_token', adminTok);
+    location.reload();
+  }
+  else { localStorage.removeItem('nickseer_token'); document.dispatchEvent(new CustomEvent('auth:logout')); }
+}
+// Always-visible reminder in the top bar while viewing as someone.
+async function paintViewAs(wrap) {
+  const me = await whoami();
+  document.getElementById('viewAsPill')?.remove();
+  if (!me || !me.actingAdmin) return;
+  const pill = document.createElement('div');
+  pill.id = 'viewAsPill'; pill.className = 'va-pill';
+  pill.innerHTML = `<span class="va-txt">Viewing as <b>${escHTML(me.username)}</b></span><button data-nav type="button">Back to ${escHTML(me.actingAdmin)}</button>`;
+  pill.querySelector('button').addEventListener('click', () => backToAdmin(me.actingAdmin));
+  wrap.parentNode.insertBefore(pill, wrap);
 }
 
 // ---- Face ID / passkey sign-in for this account ----

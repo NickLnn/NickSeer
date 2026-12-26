@@ -1,5 +1,7 @@
 import { load } from '../config.js';
 import arr from './arr.js';
+import { normalizeSeasons } from '../lib/seasons.js';
+import { qualityLabel, typeLabel } from '../lib/quality.js';
 
 const DISCORD_SNOWFLAKE_REGEX = /^[0-9]{17,19}$/;
 const isValidSnowflake = (id) => DISCORD_SNOWFLAKE_REGEX.test(id);
@@ -12,11 +14,19 @@ const EmbedColors = {
   RED: 0xe53935
 };
 
+// Fired without await by every caller: it must never reject (an unhandled
+// rejection stops the Node process). Failures are logged and swallowed.
 export async function notify(type, reqData) {
+  try { return await send(type, reqData || {}); }
+  catch (e) { console.error('[discord] notify failed:', e?.message || e); }
+}
+
+async function send(type, reqData) {
   const cfg = load();
   const c = cfg.discord;
   if (!c || !c.enabled || !c.webhookUrl) return;
-  if (c.types && c.types[type] === false) return;
+  // "exists" follows the "Request Available" switch it used to share (audit S2).
+  if (c.types && c.types[type === 'exists' ? 'available' : type] === false) return;
 
   const title = reqData.title || 'Unknown Title';
   const by = reqData.by || 'guest';
@@ -45,10 +55,7 @@ export async function notify(type, reqData) {
     } catch(e) {}
   }
 
-  let seasonStr = '';
-  if (reqData.seasons && reqData.seasons.length > 0) {
-    seasonStr = reqData.seasons.join(', ');
-  }
+  const seasonStr = normalizeSeasons(reqData.seasons).join(', ');
   
   let color = EmbedColors.DARK_PURPLE;
   let eventName = '';
@@ -64,6 +71,7 @@ export async function notify(type, reqData) {
     Approved: 'approved',
     Declined: 'declined',
     Available: 'available',
+    Exists: 'exists',
     Failed: 'failed',
     Issue: 'issue'
   }[type] || type;
@@ -73,6 +81,7 @@ export async function notify(type, reqData) {
   else if (canonicalType === 'approved') { color = EmbedColors.PURPLE; eventName = 'Request Approved'; statusStr = 'Processing'; }
   else if (canonicalType === 'declined') { color = EmbedColors.RED; eventName = 'Request Declined'; statusStr = 'Declined'; }
   else if (canonicalType === 'available') { color = EmbedColors.GREEN; eventName = 'Request Available'; statusStr = 'Available'; }
+  else if (canonicalType === 'exists') { color = EmbedColors.DARK_PURPLE; eventName = 'Already Tracked'; statusStr = `Already in ${reqData.media === 'tv' || reqData.media === 'show' ? 'Sonarr' : 'Radarr'}`; }
   else if (canonicalType === 'issue') { color = EmbedColors.ORANGE; eventName = 'Media Issue Reported'; statusStr = 'Open Issue'; }
   else if (canonicalType === 'failed') { color = EmbedColors.RED; eventName = 'Request Processing Failed'; statusStr = 'Failed'; }
   else if (canonicalType === 'systemTemp') {
@@ -94,6 +103,8 @@ export async function notify(type, reqData) {
 
   if (['pending', 'autoApproved', 'approved', 'declined', 'available', 'failed'].includes(type)) {
     if (seasonStr) fields.push({ name: 'Seasons', value: seasonStr, inline: true });
+    if (reqData.quality) fields.push({ name: 'Quality', value: qualityLabel(reqData.quality), inline: true });
+    if (reqData.type) fields.push({ name: 'Type', value: typeLabel(reqData.media, reqData.type), inline: true });
     fields.push({ name: 'Profile', value: pName, inline: true });
     fields.push({ name: 'Root Folder', value: rootFolder, inline: true });
   }
@@ -109,7 +120,7 @@ export async function notify(type, reqData) {
     fields: fields
   };
 
-  let posterUrl = reqData.poster || '';
+  let posterUrl = typeof reqData.poster === 'string' ? reqData.poster : '';
   if (posterUrl && !posterUrl.startsWith('http')) {
     posterUrl = `https://image.tmdb.org/t/p/w500${posterUrl.startsWith('/') ? '' : '/'}${posterUrl}`;
   }
@@ -141,11 +152,19 @@ export async function notify(type, reqData) {
     if (c.threadId) {
       url.searchParams.set('thread_id', c.threadId);
     }
-    await fetch(url.toString(), {
+    const res = await fetch(url.toString(), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload)
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(8000)
     });
+    // The answer was never looked at, so a deleted webhook or a rejected
+    // message failed silently (audit S12). The URL holds the webhook secret:
+    // only the status and Discord's own message are logged.
+    if (!res.ok) {
+      const why = await res.text().catch(() => '');
+      console.error(`[discord] webhook answered HTTP ${res.status}${why ? ': ' + why.slice(0, 200) : ''}`);
+    }
   } catch (err) {
     console.error('[discord] notify error:', err.message);
   }
@@ -179,7 +198,8 @@ export async function test() {
     const res = await fetch(url.toString(), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload)
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(8000)
     });
     if (!res.ok) {
       const errText = await res.text().catch(() => '');

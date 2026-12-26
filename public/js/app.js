@@ -127,6 +127,7 @@ document.addEventListener('click', (e) => {
 import { toast, el, api, stars, authToken , escHTML, hasCache, prefetch, castTileHTML } from './util.js';
 import { openSettings } from './settings.js';
 import { setFocus } from './nav.js';
+import { simpleRequestHtml, wireSimpleRequest } from './reqquality.js';
 // Overlay lifecycle lives in its own module — see the note in overlay.js for
 // why it must not be imported from app.js.
 import { closeAllOverlays, applyScrollLock, releaseScrollLock, anyOverlayOpen, enableSheetDrag, clearSheetDrag } from './overlay.js';
@@ -215,6 +216,12 @@ function posterImg(src, title) {
   return img;
 }
 
+// "Open in …" pills on the title sheet. Same marks as the Settings page
+// (settings.js LOGOS): the Plex chevron, Radarr and Sonarr.
+const PLEX_LOGO = '<svg class="plex-wordmark" viewBox="0 0 60 22" height="16" aria-hidden="true"><text x="0" y="17.5" textLength="35" lengthAdjust="spacingAndGlyphs" font-family="Inter,system-ui,-apple-system,Segoe UI,Arial,sans-serif" font-weight="800" font-size="21" fill="#ffffff">ple</text><polygon fill="#ffffff" points="53,3 59,3 51,11 59,19 53,19 45,11"/><polygon fill="#e5a00d" points="38,3 44,3 52,11 44,19 38,19 46,11"/></svg>';
+const RADARR_LOGO = '<svg viewBox="0 0 1024 1024" width="18" height="18" aria-hidden="true"><g transform="translate(70, 21)"><path d="M105.302 154.943L112.824 869.492C52.651 877.014 7.52158 846.927 7.52158 786.755L0 192.55C0 4.51106 172.996 -40.6184 278.298 34.5974L812.33 342.982C887.546 395.633 902.589 493.413 864.981 561.107C857.46 508.456 834.895 478.37 789.765 448.284L188.039 109.813C142.91 79.7268 105.302 87.2484 105.302 154.943Z" fill="#ffc230"/><path d="M0 376.079C45.1295 391.122 90.259 383.6 127.867 361.036L744.636 0C782.244 52.651 774.723 105.302 729.593 135.388L210.604 436.251C135.388 473.859 37.6079 436.251 0 376.079Z" transform="translate(60.17 531.02)" fill="#ffc230"/><path d="M0 413.687L368.557 203.083L7.52157 0L0 413.687Z" transform="translate(240.69 282.81)" fill="#ffffff"/></g></svg>';
+const SONARR_LOGO = '<svg viewBox="0 0 216.7 216.9" width="18" height="18" aria-hidden="true"><path d="M216.7 108.45c0 29.833-10.533 55.4-31.6 76.7-.7.833-1.483 1.6-2.35 2.3-3.466 3.4-7.133 6.484-11 9.25-18.267 13.467-39.367 20.2-63.3 20.2-23.967 0-45.033-6.733-63.2-20.2-4.8-3.4-9.3-7.25-13.5-11.55-16.367-16.266-26.417-35.167-30.15-56.7-.733-4.2-1.217-8.467-1.45-12.8-.1-2.4-.15-4.8-.15-7.2 0-2.533.05-4.95.15-7.25 0-.233.066-.467.2-.7 1.567-26.6 12.033-49.583 31.4-68.95C53.05 10.517 78.617 0 108.45 0c29.933 0 55.484 10.517 76.65 31.55 21.067 21.433 31.6 47.067 31.6 76.9z" fill="#00C8F8"/><path d="M194.65 42.5l-22.4 22.4C159.152 77.998 158 89.4 158 109.5c0 17.934 2.852 34.352 16.2 47.7 9.746 9.746 19 18.95 19 18.95-2.5 3.067-5.2 6.067-8.1 9-.7.833-1.483 1.6-2.35 2.3-2.533 2.5-5.167 4.817-7.9 6.95l-17.55-17.55c-15.598-15.6-27.996-17.1-48.6-17.1-19.77 0-33.223 1.822-47.7 16.3-8.647 8.647-18.55 18.6-18.55 18.6-3.767-2.867-7.333-6.034-10.7-9.5-2.8-2.8-5.417-5.667-7.85-8.6 0 0 9.798-9.848 19.15-19.2 13.852-13.853 16.1-29.916 16.1-47.85 0-17.5-2.874-33.823-15.6-46.55-8.835-8.836-21.05-21-21.05-21 2.833-3.6 5.917-7.067 9.25-10.4 2.934-2.867 5.934-5.55 9-8.05L61.1 43.85C74.102 56.852 90.767 60.2 108.7 60.2c18.467 0 35.077-3.577 48.6-17.1 8.32-8.32 19.3-19.25 19.3-19.25 2.9 2.367 5.733 4.933 8.5 7.7 3.467 3.533 6.65 7.183 9.55 10.95z" fill="#182433"/><circle cx="108.4" cy="108.4" r="28" fill="#00C8F8"/></svg>';
+
 // ---------- brand logos ----------
 const BRANDS = {
   netflix: { cls: 'bg-netflix', mark: 'N' },
@@ -282,12 +289,23 @@ function showLogin() {
 }
 document.addEventListener('auth:required', () => {
   bootstrapData = null;
+  // A "view as" session that expired: go back to the admin instead of the
+  // login screen. Removed first, so a dead admin token cannot loop.
+  const adminTok = localStorage.getItem('nickseer_admin_token');
+  localStorage.removeItem('nickseer_admin_token');
+  if (adminTok) {
+    localStorage.setItem('nickseer_token', adminTok);
+    localStorage.removeItem('nickseer_profile');
+    location.reload();
+    return;
+  }
   localStorage.removeItem('nickseer_token');
   localStorage.removeItem('nickseer_profile');
   showLogin();
 });
 document.addEventListener('auth:logout', () => {
   bootstrapData = null;
+  localStorage.removeItem('nickseer_admin_token');
   localStorage.removeItem('nickseer_token');
   localStorage.removeItem('nickseer_profile');
   showLogin();
@@ -298,6 +316,8 @@ document.addEventListener('auth:choose-profile', () => {
 
 // ---------- profiles (multi-user, now backed by REAL accounts) ----------
 const PROFILE_KEY = 'nickseer_profile';
+// The admin's own token while they are "viewing as" a normal user.
+const ADMIN_TOKEN_KEY = 'nickseer_admin_token';
 function getProfile() { try { return JSON.parse(localStorage.getItem(PROFILE_KEY) || 'null'); } catch { return null; } }
 function setProfile(p) { if (p) localStorage.setItem(PROFILE_KEY, JSON.stringify(p)); else localStorage.removeItem(PROFILE_KEY); paintProfileBadge(); updateRoleVisibility(); }
 function paintProfileBadge() {
@@ -379,7 +399,7 @@ async function chooseProfile(force = false) {
     const initials = (u.name || '?').split(' ').map((w) => w[0]).slice(0, 2).join('').toUpperCase();
     const style = u.thumb ? `background-image:url('${u.thumb}');background-size:cover;` : '';
     const badge = (u.isAccount && u.role === 'admin') ? '<span class="profile-badge">Admin</span>' : '';
-    return `<button class="profile-tile" data-nav data-id="${u.id}" data-name="${encodeURIComponent(u.name || 'User')}" data-account="${u.isAccount ? '1' : '0'}" data-plex="${u.plex ? '1' : '0'}" data-thumb="${encodeURIComponent(u.thumb || '')}"><span class="profile-face" style="${style}">${u.thumb ? '' : initials}${badge}</span><span class="profile-name">${u.name || 'User'}</span></button>`;
+    return `<button class="profile-tile" data-nav data-id="${u.id}" data-name="${encodeURIComponent(u.name || 'User')}" data-account="${u.isAccount ? '1' : '0'}" data-role="${u.role === 'admin' ? 'admin' : 'user'}" data-plex="${u.plex ? '1' : '0'}" data-thumb="${encodeURIComponent(u.thumb || '')}"><span class="profile-face" style="${style}">${u.thumb ? '' : initials}${badge}</span><span class="profile-name">${u.name || 'User'}</span></button>`;
   };
   host.innerHTML = `
     <div class="profile-inner">
@@ -442,8 +462,27 @@ async function chooseProfile(force = false) {
       return;
     }
 
-    // Admin: browse as any account without that account's password / Plex
-    // sign-in (Nick, 2026-11-12). The admin's own session is kept — Home is
+    // Admin picking a normal account: become that user for real (Nick,
+    // 2026-11-14) — same Home, same request window, requests go in under them
+    // and wait for approval. The admin's own token is kept aside so
+    // "Back to <admin>" returns without signing in again.
+    if (me && me.role === 'admin' && !me.actingAdmin && t.dataset.role !== 'admin') {
+      const r = await fetch('/api/auth/act-as', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + authToken() },
+        body: JSON.stringify({ username: name })
+      }).then((x) => x.json()).catch(() => ({ ok: false, error: 'Could not reach the server' }));
+      if (r && r.ok && r.token) {
+        localStorage.setItem(ADMIN_TOKEN_KEY, authToken());
+        localStorage.setItem('nickseer_token', r.token);
+        localStorage.setItem(PROFILE_KEY, JSON.stringify({ id: r.user.username, name: r.user.username }));
+        location.reload();
+      } else toast((r && r.error) || 'Could not switch to that account', 'bad');
+      return;
+    }
+
+    // Admin picking another admin account: browse as them without their
+    // password (Nick, 2026-11-12). The admin's own session is kept — Home is
     // personalised for the chosen profile (the server honours ?userId= for
     // admins only), while requests and approvals stay under the admin.
     if (me && me.role === 'admin') {
@@ -579,7 +618,7 @@ search.addEventListener('keydown', (e) => {
   if (!q) return;
   e.preventDefault();
   e.stopPropagation();
-  const focusResult = () => { const first = app.querySelector('.search-results-grid .card'); if (first) setFocus(first); };
+  const focusResult = () => { const first = app.querySelector('.search-results-wrap .cast, .search-results-wrap .card'); if (first) setFocus(first); };
   if (shownQuery === q) { focusResult(); return; }
   if (e.key === 'Enter') { clearTimeout(searchTimer); runSearch(q).then((ok) => { if (ok) focusResult(); }); }
 });
@@ -626,7 +665,7 @@ function setupNavigation() {
     document.getElementById('refreshBtn')?.click();
   });
   try {
-    if (matchMedia('(max-width: 768px)').matches) document.getElementById('search')?.setAttribute('placeholder', 'Search titles…');
+    if (matchMedia('(max-width: 768px)').matches) document.getElementById('search')?.setAttribute('placeholder', 'Search titles, actors…');
   } catch { /* old browser */ }
 
   document.querySelectorAll('.nav-link[data-view], .bottom-nav-item[data-view], .drawer-item[data-view]').forEach((b) => {
@@ -1233,17 +1272,33 @@ async function runSearch(q) {
   const seq = ++currentViewSeq;
   shownQuery = null;
   stopSlideshow(); app.innerHTML = skeleton();
-  const results = await api('/api/discover/search?q=' + encodeURIComponent(q));
+  const found = await api('/api/discover/search?people=1&q=' + encodeURIComponent(q));
   // A newer search (or the box being cleared) superseded this one.
   if (seq !== currentViewSeq || search.value.trim() !== q) return false;
   app.innerHTML = '';
   shownQuery = q;
-  if (!Array.isArray(results) || !results.length) { app.appendChild(emptyState('No results for "' + q + '"', 'Try another title or keyword.')); return false; }
+  // A server not restarted since the update still answers with a plain list.
+  const results = Array.isArray(found) ? found : (found?.titles || []), people = found?.people || [];
+  if (!results.length && !people.length) { app.appendChild(emptyState('No results for "' + q + '"', 'Try another title, actor or director.')); return false; }
   const wrap = el('div', { class: 'search-results-wrap' });
   wrap.appendChild(el('div', { class: 'search-results-head' }, [
     el('div', { class: 'row-title' }, `Results for "${escHTML(q)}"`),
-    el('div', { class: 'row-sub' }, `${results.length} titles found`)
+    el('div', { class: 'row-sub' }, [results.length ? `${results.length} title${results.length === 1 ? '' : 's'}` : '', people.length ? `${people.length} ${people.length === 1 ? 'person' : 'people'}` : ''].filter(Boolean).join(' · ') + ' found')
   ]));
+  if (people.length) {
+    // Same tiles as the cast rail; a tap opens the person sheet, which lists
+    // everything they acted in or directed.
+    const rail = el('div', { class: 'cast-row' });
+    people.forEach((p) => {
+      const job = PS_DEPT[p.department] || p.department;
+      const tile = el('div', { class: 'cast', tabindex: '0', 'data-nav': '', role: 'button', 'aria-label': [p.name, job].filter(Boolean).join(', '), title: (p.knownFor || []).join(', ') });
+      tile.innerHTML = castTileHTML({ name: p.name, photo: p.photo, character: job });
+      tile.addEventListener('click', () => openPerson(p));
+      rail.appendChild(tile);
+    });
+    wrap.appendChild(el('div', { class: 'search-people' }, [el('div', { class: 'search-sub' }, 'People'), railWithArrows(rail)]));
+    if (results.length) wrap.appendChild(el('div', { class: 'search-sub search-sub-titles' }, 'Movies & TV'));
+  }
   const grid = el('div', { class: 'search-results-grid' });
   results.forEach((it) => grid.appendChild(card(it)));
   // Search cards are larger than rail cards, so give them a srcset: the
@@ -1652,9 +1707,11 @@ export async function openDetail(item) {
         rel: 'noopener noreferrer'
       }, [
         el('span', { class: 'own-tick' }, '▶'),
-        'Open in Plex',
+        'Open in',
+        el('span', { class: 'open-logo', 'aria-label': 'Plex', html: PLEX_LOGO }),
         el('span', { class: 'lib-ext-icon', style: 'font-size:11px;opacity:0.85;margin-left:3px;' }, '↗')
       ]);
+      libLink.setAttribute('aria-label', 'Open in Plex');
       ownBadges.appendChild(libLink);
     } else if (!d.libraryKey) {
       // Only when the In Library button below can't open the details sheet;
@@ -1662,12 +1719,34 @@ export async function openDetail(item) {
       ownBadges.appendChild(el('span', { class: 'own-pill in-lib', title: 'In your Plex library' }, [el('span', { class: 'own-tick' }, '✓'), 'In library']));
     }
   }
-  if (media === 'tv' && d.seriesStatus) ownBadges.appendChild(el('span', { class: 'own-pill ' + (d.seriesStatus === 'ended' ? 'ended' : 'cont') }, d.seriesStatus === 'ended' ? '■ Ended' : '● Continuing'));
-  if (d.streamingService && window.renderStreamPill) {
-    const sp = window.renderStreamPill(d.streamingService);
-    if (sp) ownBadges.appendChild(sp);
+  // Admin only (the server sends arrUrl to admins only; checked here too in
+  // case an admin's cached copy of this sheet is shown to someone else).
+  const arrIsAdmin = !!(bootstrapData && (bootstrapData.isAdmin || !bootstrapData.auth?.enabled));
+  if (d.arrUrl && arrIsAdmin && /^https?:\/\//i.test(d.arrUrl)) {
+    const arrName = d.arrKind === 'sonarr' ? 'Sonarr' : 'Radarr';
+    ownBadges.appendChild(el('a', {
+      class: 'own-pill arr-pill arr-' + (d.arrKind === 'sonarr' ? 'sonarr' : 'radarr'),
+      title: `Open in ${arrName}`,
+      href: d.arrUrl,
+      target: '_blank',
+      rel: 'noopener noreferrer'
+    }, [
+      'Open in',
+      el('span', { class: 'open-logo', html: d.arrKind === 'sonarr' ? SONARR_LOGO : RADARR_LOGO }),
+      arrName,
+      el('span', { style: 'font-size:11px;opacity:0.85;margin-left:3px;' }, '↗')
+    ]));
   }
-  const titleRow = el('div', { class: 'title-row' }, [el('h2', { class: 'modal-title', style: 'margin:0' }, d.title), ownBadges]);
+  if (media === 'tv' && d.seriesStatus) ownBadges.appendChild(el('span', { class: 'own-pill ' + (d.seriesStatus === 'ended' ? 'ended' : 'cont') }, d.seriesStatus === 'ended' ? '■ Ended' : '● Continuing'));
+  let streamPill = null;
+  if (d.streamingService && window.renderStreamPill) {
+    streamPill = window.renderStreamPill(d.streamingService);
+  }
+  // The studio / service logo sits right next to the title itself, not in the
+  // badge row with the "Open in …" buttons (which wraps under the title on a
+  // phone) (Nick, 2026-11-14).
+  const titleHead = el('div', { class: 'title-head' }, [el('h2', { class: 'modal-title', style: 'margin:0' }, d.title), streamPill]);
+  const titleRow = el('div', { class: 'title-row' }, [titleHead, ownBadges]);
   const meta = el('div', { class: 'modal-meta' }, [
     d.year ? el('span', {}, d.year) : null,
     d.runtime ? el('span', {}, d.runtime + ' min') : null,
@@ -2201,9 +2280,15 @@ async function openRequestModal(item) {
   host.querySelector('.req-backdrop').onclick = closeRequestModal;
   // .req-card is rebuilt on every open, so this binds a fresh element each time.
   enableSheetDrag(host.querySelector('.req-card'), closeRequestModal);
-  const opts = await api('/api/request/options?media=' + media);
+  // Per-season status (in library / requested / pending) comes alongside the
+  // options; if it fails, every season falls back to "Not requested", ticked.
+  const [opts, seasonInfo] = await Promise.all([
+    api('/api/request/options?media=' + media),
+    media === 'tv' ? api('/api/request/seasons?tmdbId=' + encodeURIComponent(item.id)).catch(() => null) : null
+  ]);
+  const seasonState = (seasonInfo && seasonInfo.ok && seasonInfo.seasons) || {};
   const cardEl = host.querySelector('.req-card');
-  if (opts.error) { cardEl.innerHTML = requestHeader(media, item) + `<div class="req-body"><div class="req-note bad">⚠ ${opts.error}</div></div><div class="req-footer"><button class="btn btn-ghost" id="reqCancel">Close</button></div>`; cardEl.style.setProperty('--req-bg', item.backdrop ? `url(${item.backdrop})` : 'none'); host.querySelector('#reqCancel').onclick = closeRequestModal; return; }
+  if (opts.error) { cardEl.innerHTML = requestHeader(media, item) + `<div class="req-body"><div class="req-note bad">⚠ ${escHTML(opts.error)}</div></div><div class="req-footer"><button class="btn btn-ghost" id="reqCancel">Close</button></div>`; cardEl.style.setProperty('--req-bg', item.backdrop ? `url(${item.backdrop})` : 'none'); host.querySelector('#reqCancel').onclick = closeRequestModal; return; }
   // Load seasons if TV series
   let tvSeasons = item.seasons || [];
   if (media === 'tv' && (!tvSeasons || !tvSeasons.length) && item.id) {
@@ -2214,6 +2299,38 @@ async function openRequestModal(item) {
   }
   const validSeasons = (tvSeasons || []).filter(s => s.season_number > 0);
 
+  // Only seasons a request would change start ticked and can be switched;
+  // what is already there, monitored or waiting for approval is shown as such.
+  const SEASON_PILL = {
+    available: ['in-lib', 'Available'],
+    partial: ['partial', 'Partially available'],
+    requested: ['requested', 'Requested'],
+    pending: ['pending', 'Pending approval'],
+    missing: ['not-req', 'Not requested']
+  };
+  const seasonRow = (s) => {
+    const st = seasonState[s.season_number] || { state: 'missing', requestable: true };
+    const [cls, label] = SEASON_PILL[st.state] || SEASON_PILL.missing;
+    const count = st.state === 'partial' && st.of ? ` ${st.have}/${st.of}` : '';
+    return `
+            <div class="req-season-row${st.requestable ? '' : ' is-locked'}" data-season="${s.season_number}">
+              <div class="season-row-left">
+                <label class="switch-ui">
+                  <input type="checkbox" class="season-item-toggle" data-season="${s.season_number}" ${st.requestable ? 'checked' : 'disabled'} />
+                  <span class="switch-slider"></span>
+                </label>
+                <div class="season-info-meta">
+                  <span class="season-main-title">${escHTML(s.name || ('Season ' + s.season_number))}</span>
+                  <span class="season-sub-eps mobile-only">${s.episode_count || 0} episodes</span>
+                </div>
+              </div>
+              <span class="stbl-col col-eps desktop-only">${s.episode_count || 0}</span>
+              <span class="stbl-col col-status"><span class="req-season-pill ${cls}">${label}${count}</span></span>
+            </div>`;
+  };
+  const requestableCount = validSeasons.filter((s) => (seasonState[s.season_number] || { requestable: true }).requestable).length;
+  const nothingToRequest = media === 'tv' && validSeasons.length > 0 && requestableCount === 0;
+
   let seasonsTableHtml = '';
   if (media === 'tv' && validSeasons.length > 0) {
     seasonsTableHtml = `
@@ -2221,7 +2338,7 @@ async function openRequestModal(item) {
         <div class="req-seasons-head">
           <div class="season-row-left">
             <label class="switch-ui master-switch">
-              <input type="checkbox" id="masterSeasonToggle" checked />
+              <input type="checkbox" id="masterSeasonToggle" ${requestableCount ? 'checked' : 'disabled'} />
               <span class="switch-slider"></span>
             </label>
             <span class="stbl-col col-title">SEASONS</span>
@@ -2230,48 +2347,36 @@ async function openRequestModal(item) {
           <span class="stbl-col col-status">STATUS</span>
         </div>
         <div class="req-seasons-list">
-          ${validSeasons.map(s => `
-            <div class="req-season-row" data-season="${s.season_number}">
-              <div class="season-row-left">
-                <label class="switch-ui">
-                  <input type="checkbox" class="season-item-toggle" data-season="${s.season_number}" checked />
-                  <span class="switch-slider"></span>
-                </label>
-                <div class="season-info-meta">
-                  <span class="season-main-title">${s.name || ('Season ' + s.season_number)}</span>
-                  <span class="season-sub-eps mobile-only">${s.episode_count || 0} episodes</span>
-                </div>
-              </div>
-              <span class="stbl-col col-eps desktop-only">${s.episode_count || 0}</span>
-              <span class="stbl-col col-status"><span class="req-season-pill not-req">Not Requested</span></span>
-            </div>
-          `).join('')}
+          ${validSeasons.map(seasonRow).join('')}
         </div>
       </div>
+      ${nothingToRequest ? '<div class="req-note ok">✓ &nbsp;Every season is already in the library, requested or waiting for approval.</div>' : ''}
     `;
   }
 
-  const profileOpts = opts.profiles.map((p) => `<option value="${p.id}" ${p.id == opts.defaultProfileId ? 'selected' : ''}>${p.name}${p.id == opts.defaultProfileId ? ' (Default)' : ''}</option>`).join('');
-  const rootOpts = opts.rootFolders.map((f) => `<option value="${f.path}" ${f.path === opts.defaultRootFolder ? 'selected' : ''}>${f.label}${f.path === opts.defaultRootFolder ? ' (Default)' : ''}</option>`).join('');
-  const tagChips = opts.tags.map((t) => `<span class="tag-chip" data-tag="${t.id}">${t.label}</span>`).join('');
-  const requester = opts.requestAs ? `${opts.requestAs.name}${opts.requestAs.email ? ` <span class="req-muted">(${opts.requestAs.email})</span>` : ''}` : (getProfile()?.name || 'This server');
+  const profileOpts = opts.profiles.map((p) => `<option value="${escHTML(p.id)}" ${p.id == opts.defaultProfileId ? 'selected' : ''}>${escHTML(p.name)}${p.id == opts.defaultProfileId ? ' (Default)' : ''}</option>`).join('');
+  const rootOpts = opts.rootFolders.map((f) => `<option value="${escHTML(f.path)}" ${f.path === opts.defaultRootFolder ? 'selected' : ''}>${escHTML(f.label)}${f.path === opts.defaultRootFolder ? ' (Default)' : ''}</option>`).join('');
+  const tagChips = opts.tags.map((t) => `<span class="tag-chip" data-tag="${escHTML(t.id)}">${escHTML(t.label)}</span>`).join('');
+  // requesterName is plain text (used for the avatar initial); requester is markup.
+  const requesterName = String(opts.requestAs ? (opts.requestAs.name || '') : (getProfile()?.name || 'This server'));
+  const requester = escHTML(requesterName) + (opts.requestAs?.email ? ` <span class="req-muted">(${escHTML(opts.requestAs.email)})</span>` : '');
   cardEl.style.setProperty('--req-bg', item.backdrop ? `url(${item.backdrop})` : 'none');
   cardEl.innerHTML = `
     ${requestHeader(media, item)}
     <div class="req-body">
-      <div class="req-note ${opts.autoApprove ? 'ok' : ''}" style="${opts.autoApprove ? '' : 'background:rgba(245,197,24,.12);color:#f5c518;'}">ⓘ &nbsp;${opts.autoApprove ? 'This request will be approved automatically.' : 'This request will be submitted for admin approval.'}</div>
+      ${nothingToRequest ? '' : `<div class="req-note ${opts.autoApprove ? 'ok' : ''}" style="${opts.autoApprove ? '' : 'background:rgba(245,197,24,.12);color:#f5c518;'}">ⓘ &nbsp;${opts.autoApprove ? 'This request will be approved automatically.' : 'This request will be submitted for admin approval.'}</div>`}
       ${seasonsTableHtml}
-      <div class="req-adv">Advanced Settings</div>
+      ${opts.simple ? simpleRequestHtml(media, opts) : `<div class="req-adv">Advanced Settings</div>
       <div class="req-grid">
-        <div class="req-field"><label>Destination Server</label><select id="reqServer" class="custom-select">${opts.servers.map((s) => `<option value="${s.id}">${s.name}</option>`).join('')}</select></div>
+        <div class="req-field"><label>Destination Server</label><select id="reqServer" class="custom-select">${opts.servers.map((s) => `<option value="${escHTML(s.id)}">${escHTML(s.name)}</option>`).join('')}</select></div>
         <div class="req-field"><label>Quality Profile</label><select id="reqProfile" class="custom-select">${profileOpts || '<option>Default</option>'}</select></div>
         <div class="req-field"><label>Root Folder</label><select id="reqRoot" class="custom-select">${rootOpts || '<option>Default</option>'}</select></div>
       </div>
       <div class="req-field"><label>Tags</label>
-        <div class="tag-picker" id="reqTags">${tagChips || '<span class="req-muted" style="padding:6px">No tags in ' + opts.kind + ' yet — type to add one.</span>'}</div>
+        <div class="tag-picker" id="reqTags">${tagChips || '<span class="req-muted" style="padding:6px">No tags in ' + escHTML(opts.kind) + ' yet — type to add one.</span>'}</div>
         <input class="tag-input" id="reqNewTag" placeholder="Add a tag and press Enter…" />
-      </div>
-      <div class="req-field"><label>Request As</label><div class="req-as"><span class="req-avatar">${(requester || 'N')[0].toUpperCase()}</span><span>${requester}</span></div></div>
+      </div>`}
+      <div class="req-field"><label>Request As</label><div class="req-as"><span class="req-avatar">${escHTML((requesterName || 'N')[0].toUpperCase())}</span><span>${requester}</span></div></div>
     </div>
     <div class="req-footer"><button class="btn btn-ghost" id="reqCancel">Cancel</button><button class="btn btn-accent" id="reqSubmit">Request</button></div>`;
 
@@ -2279,11 +2384,11 @@ async function openRequestModal(item) {
   const masterTog = cardEl.querySelector('#masterSeasonToggle');
   if (masterTog) {
     masterTog.onchange = () => {
-      cardEl.querySelectorAll('.season-item-toggle').forEach(t => t.checked = masterTog.checked);
+      cardEl.querySelectorAll('.season-item-toggle:not(:disabled)').forEach(t => t.checked = masterTog.checked);
     };
-    cardEl.querySelectorAll('.season-item-toggle').forEach(t => {
+    cardEl.querySelectorAll('.season-item-toggle:not(:disabled)').forEach(t => {
       t.onchange = () => {
-        const all = [...cardEl.querySelectorAll('.season-item-toggle')];
+        const all = [...cardEl.querySelectorAll('.season-item-toggle:not(:disabled)')];
         const checkedCount = all.filter(x => x.checked).length;
         masterTog.checked = checkedCount === all.length;
       };
@@ -2292,8 +2397,9 @@ async function openRequestModal(item) {
   const selected = new Set();
   cardEl.querySelectorAll('.tag-chip').forEach((chip) => chip.addEventListener('click', () => { const id = Number(chip.dataset.tag); if (selected.has(id)) { selected.delete(id); chip.classList.remove('on'); } else { selected.add(id); chip.classList.add('on'); } }));
   const newTags = [];
+  const simplePick = wireSimpleRequest(cardEl);
   const newTagInput = cardEl.querySelector('#reqNewTag');
-  newTagInput.addEventListener('keydown', (e) => { if (e.key === 'Enter' && newTagInput.value.trim()) { e.preventDefault(); const label = newTagInput.value.trim(); newTags.push(label); cardEl.querySelector('#reqTags').appendChild(el('span', { class: 'tag-chip on' }, label)); newTagInput.value = ''; } });
+  newTagInput?.addEventListener('keydown', (e) => { if (e.key === 'Enter' && newTagInput.value.trim()) { e.preventDefault(); const label = newTagInput.value.trim(); newTags.push(label); cardEl.querySelector('#reqTags').appendChild(el('span', { class: 'tag-chip on' }, label)); newTagInput.value = ''; } });
   cardEl.querySelector('#reqCancel')?.addEventListener('click', closeRequestModal);
   cardEl.querySelector('#reqCloseBtn')?.addEventListener('click', closeRequestModal);
   cardEl.querySelector('#reqSubmit').onclick = async () => {
@@ -2317,7 +2423,9 @@ async function openRequestModal(item) {
       rootFolder: cardEl.querySelector('#reqRoot')?.value || undefined,
       tags: [...selected],
       newTags,
-      seasons: selectedSeasons
+      seasons: selectedSeasons,
+      // Non-admins: quality + type; the server suggests profile and folder.
+      ...(opts.simple ? simplePick() : {})
     };
     const r = await api('/api/request', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
     if (r.ok || r.code === 'exists') {
@@ -2335,17 +2443,18 @@ async function openRequestModal(item) {
     else if (r.code === 'exists') showRequestResult(cardEl, item, { kind: r.kind, state: 'exists' });
     else { toast('Request failed: ' + (r.error || 'unknown'), 'bad'); btn.disabled = false; btn.textContent = 'Request'; }
   };
-  setTimeout(() => { const f = cardEl.querySelector('#reqProfile'); if (f) setFocus(f); }, 80);
+  if (nothingToRequest) { const b = cardEl.querySelector('#reqSubmit'); b.disabled = true; b.textContent = 'Nothing to request'; }
+  setTimeout(() => { const f = cardEl.querySelector('#reqProfile') || cardEl.querySelector('.rq-tile.on'); if (f) setFocus(f); }, 80);
 }
 function showRequestResult(cardEl, item, { kind, state }) {
   const svc = kind === 'sonarr' ? 'Sonarr' : 'Radarr';
   let icon, heading, desc, cls;
   if (state === 'pending') {
-    icon = '⏳'; heading = 'Request Submitted'; desc = `"${item.title}" has been submitted for admin approval.`; cls = '';
+    icon = '⏳'; heading = 'Request Submitted'; desc = `"${escHTML(item.title)}" has been submitted for admin approval.`; cls = '';
   } else if (state === 'added') {
-    icon = '✓'; heading = 'Added to ' + svc; desc = `"${item.title}" is on its way — downloading soon.`; cls = '';
+    icon = '✓'; heading = 'Added to ' + svc; desc = `"${escHTML(item.title)}" is on its way — downloading soon.`; cls = '';
   } else {
-    icon = '✓'; heading = 'Already in your library'; desc = `"${item.title}" is already in ${svc}.`; cls = 'exists';
+    icon = '✓'; heading = 'Already in your library'; desc = `"${escHTML(item.title)}" is already in ${svc}.`; cls = 'exists';
   }
   cardEl.innerHTML = `${requestHeader(item.media === 'show' ? 'tv' : item.media || 'movie', item)}<div class="req-result"><div class="req-check ${cls}">${icon}</div><h3>${heading}</h3><p>${desc}</p><button class="btn btn-accent" id="reqDone" data-nav>Done</button></div>`;
   const done = cardEl.querySelector('#reqDone'); done.onclick = closeRequestModal; setTimeout(() => setFocus(done), 60);
@@ -2356,7 +2465,7 @@ function requestHeader(media, item) {
   <button type="button" class="modal-close req-modal-close" id="reqCloseBtn" title="Close">✕</button>
   <div class="req-head">
     <div class="req-kicker">Request ${media === 'tv' ? 'Series' : 'Movie'}</div>
-    <div class="req-name">${item.title || ''}</div>
+    <div class="req-name">${escHTML(item.title || '')}</div>
   </div>`;
 }
 function closeRequestModal() { const host = document.getElementById('requestModal'); if (host) host.classList.add('hidden'); releaseScrollLock('request'); }

@@ -1,5 +1,5 @@
 import collections from '../services/collections.js';
-import { buildPersonView } from '../services/personview.js';
+import { buildPersonView, pickPeople } from '../services/personview.js';
 // Discovery routes. KEY CHANGE: mini() now passes through `imdbRating` when an
 // item carries `_imdbRating` (from the IMDb chart scrape) — so those posters get
 // the IMDb badge instantly, no OMDb call. Also: /imdb-ratings batch, /brand-logos.
@@ -12,7 +12,7 @@ import boxoffice from '../services/boxoffice.js';
 import tautulli from '../services/tautulli.js';
 import engine from '../recommend/engine.js';
 import { aiRerank } from '../recommend/ai.js';
-import { load } from '../config.js';
+import { load, update } from '../config.js';
 import { cached, TTL_DAY, TTL_HOUR } from '../lib/cache.js';
 import { twoPhase } from '../lib/twophase.js';
 import { mapLimit } from '../lib/async.js';
@@ -38,7 +38,10 @@ const isForce = (req) => {
   // tries two cache keys); decide once so one request spends one token.
   if (req._forceAllowed !== undefined) return req._forceAllowed;
   // The internal boot pre-warm loops back through HTTP and must not be limited.
-  if (req.headers['x-nickseer-warm'] === '1') { req._forceAllowed = true; return true; }
+  // req.isWarm is set by the auth guard in index.js only after it has checked
+  // the socket is loopback and the API key matches. The raw header is not
+  // proof of anything: any signed-in user could send it to skip this limit.
+  if (req.isWarm) { req._forceAllowed = true; return true; }
   const who = req.user?.username || req.user?.plexId || req.ip || 'anon';
   req._forceAllowed = allow(`force:${who}`, FORCE_MAX, FORCE_WINDOW_MS);
   if (!req._forceAllowed) console.warn(`[ratelimit] refresh throttled for ${who} on ${req.path}`);
@@ -51,7 +54,7 @@ async function ownedSet() { return new Set(Object.keys(await libMap())); }
 async function posterFor(title, year, media) {
   if (!title) return null;
   return cached(`poster:${(media || 'multi')}:${title.toLowerCase()}:${year || ''}`, TTL_DAY, async () => {
-    try { const res = await tmdb.search(title, media === 'show' ? 'tv' : (media || 'multi')); let list = (res.results || []).filter((r) => r.poster_path); if (year) { const y = String(year); const exact = list.find((r) => (r.release_date || r.first_air_date || '').startsWith(y)); if (exact) list = [exact, ...list]; } const hit = list[0]; return hit ? { id: hit.id, media: hit.media_type || (hit.title ? 'movie' : 'tv'), poster: tmdb.img(hit.poster_path), backdrop: tmdb.img(hit.backdrop_path, 'w1280') } : null; } catch { return null; }
+    try { const found = await tmdb.searchTitle(title, media === 'show' ? 'tv' : (media || 'multi')); let list = found.filter((r) => r.poster_path); if (year) { const y = String(year); const exact = list.find((r) => (r.release_date || r.first_air_date || '').startsWith(y)); if (exact) list = [exact, ...list]; } const hit = list[0]; return hit ? { id: hit.id, media: hit.media_type || (hit.title ? 'movie' : 'tv'), poster: tmdb.img(hit.poster_path), backdrop: tmdb.img(hit.backdrop_path, 'w1280') } : null; } catch { return null; }
   }, false);
 }
 function tuning() { const t = load().aiTuning || {}; return { minRating: Number.isFinite(t.minRating) ? t.minRating : 6.2, minVotes: Number.isFinite(t.minVotes) ? t.minVotes : 80, maxCandidates: Number.isFinite(t.maxCandidates) ? t.maxCandidates : 50, historyDays: Number.isFinite(t.historyDays) ? t.historyDays : 60, englishOnly: t.englishOnly === undefined ? false : !!t.englishOnly }; }
@@ -229,11 +232,28 @@ router.get('/imdb-top', async (req, res) => {
 
 // AI suggestions (60-day default, tunable)
 async function recentHistory(days, userId) { const c = load(); if (c.services.tautulli?.url && c.services.tautulli?.apikey) { try { return await tautulli.historyDays(days, userId, 800); } catch { /* fall */ } } if (c.services.plex?.url && c.services.plex?.token) { try { const h = await plex.history(500); const cut = Date.now() / 1000 - days * 86400; return h.filter((x) => Number(x.viewedAt || 0) >= cut); } catch { return []; } } return []; }
-async function resolveSeed(key, type) { try { const media = type === 'show' ? 'tv' : 'movie'; const r = await tmdb.search(key, media); const hit = (r.results || [])[0]; return hit ? { id: hit.id, media, genre_ids: hit.genre_ids || [], genres: (hit.genre_ids || []).join(','), lang: hit.original_language || 'en', title: key } : null; } catch { return null; } }
+async function resolveSeed(key, type) { try { const media = type === 'show' ? 'tv' : 'movie'; const hit = (await tmdb.searchTitle(key, media))[0]; return hit ? { id: hit.id, media, genre_ids: hit.genre_ids || [], genres: (hit.genre_ids || []).join(','), lang: hit.original_language || 'en', title: key } : null; } catch { return null; } }
+// Who actually opens AI Suggestions, so the pre-warm (index.js) only spends
+// the local model on them: one rerank is ~25 s of 8 CPU cores, and warming
+// every account (13 in a row) tied the model up for minutes after each restart
+// and every 6 h — including accounts such as "Discord Requester" that never
+// open the page. Stored as { profile: lastOpenedMs } in settings `aiSeen`;
+// written at most every 12 h per profile.
+const AI_SEEN_WRITE_MS = 12 * 3600 * 1000;
+function noteAiUse(profile) {
+  try {
+    const key = String(profile || 'all').slice(0, 80);
+    const seen = load().aiSeen || {};
+    if (Date.now() - (Number(seen[key]) || 0) < AI_SEEN_WRITE_MS) return;
+    update({ aiSeen: { [key]: Date.now() } });
+  } catch { /* never let bookkeeping break the page */ }
+}
+
 router.get('/ai-suggest', async (req, res) => {
   const cfg = load(); const aiOn = cfg.ai?.provider && cfg.ai.provider !== 'none'; const T = tuning();
   try {
     const activeUser = viewAs(req) || req.query.userId || 'all';
+    if (!req.isWarm) noteAiUse(activeUser);
     const key = `ai-suggest:v4:${activeUser}:${cfg.ai?.provider || 'none'}:${T.minRating}:${T.minVotes}:${T.maxCandidates}:${T.historyDays}:${T.englishOnly ? 'en' : 'multi'}`;
     // Two-phase: the rule-based list is returned as soon as the TMDB fan-out is
     // done; the LLM rerank runs in the background and the client polls for it.
@@ -273,7 +293,7 @@ router.get('/ai-suggest', async (req, res) => {
     };
     // wait=1 is for the boot pre-warm only, so it can warm users one at a time
     // instead of queueing every user's rerank against the model at once.
-    const wait = req.query.wait === '1' && req.headers['x-nickseer-warm'] === '1';
+    const wait = req.query.wait === '1' && req.isWarm === true;
     const { value, pending } = await twoPhase({ key, ttl: TTL_DAY, quick, refine, force: isForce(req), wait });
     res.json({ ...value, pending, aiConfigured: aiOn, tuning: T });
   } catch (e) { res.status(200).json({ error: e.message, items: [], aiConfigured: aiOn }); }
@@ -341,7 +361,20 @@ router.get('/person/:id', async (req, res) => {
 
 router.get('/top/:provider', async (req, res) => { try { const media = req.query.media === 'tv' ? 'tv' : 'movie'; const data = await tmdb.topByProvider(req.params.provider, media, Number(req.query.limit) || 10); res.json({ ...data, items: data.items.map(mini) }); } catch (e) { res.status(200).json({ error: e.message, items: [] }); } });
 router.get('/trending', async (req, res) => { try { const [movies, tv] = await Promise.all([tmdb.trending('movie', 'week'), tmdb.trending('tv', 'week')]); res.json({ movies: movies.results, tv: tv.results }); } catch (e) { res.status(200).json({ error: e.message }); } });
-router.get('/search', async (req, res) => { try { const data = await tmdb.search(req.query.q || '', 'multi'); res.json((data.results || []).filter((r) => r.media_type !== 'person').map(mini)); } catch (e) { res.status(200).json({ error: e.message }); } });
+// ?people=1 -> { titles, people }. Without it, the plain title list as before.
+router.get('/search', async (req, res) => {
+  const q = String(req.query.q || '').trim();
+  const withPeople = req.query.people === '1';
+  try {
+    const [data, folk] = await Promise.all([
+      tmdb.search(q, 'multi'),
+      // People are an extra: if that lookup fails, titles still show.
+      withPeople ? tmdb.search(q, 'person').catch(() => null) : null
+    ]);
+    const titles = (data.results || []).filter((r) => r.media_type !== 'person').map(mini);
+    res.json(withPeople ? { titles, people: pickPeople(folk?.results, q, { img: tmdb.img }) } : titles);
+  } catch (e) { res.status(200).json({ error: e.message }); }
+});
 
 
 const STREAM_ALIASES = [
@@ -423,7 +456,8 @@ function detectStreamingService(d, media, region = 'US') {
 router.get('/collections', async (req, res) => {
   try {
     const userId = viewAs(req) || req.query.userId || '';
-    const data = await collections.getCollections({ userId, force: req.query.refresh === '1' });
+    // Same rate limit on ?refresh=1 as every other page (audit S13).
+    const data = await collections.getCollections({ userId, force: isForce(req) });
     res.json(data);
   } catch (e) {
     res.status(200).json({ error: e.message, incomplete: [], popular: [], completed: [] });
@@ -492,7 +526,9 @@ router.get('/:media/:id', async (req, res) => {
     const pendingRequests = (load().requests || []).filter((r) => r.status === 'pending');
     const isPending = pendingRequests.some((r) => String(r.tmdbId) === String(d.id));
 
-    const owned = map[(media === 'tv' ? 'tv:' : 'movie:') + String(d.id)] || null;
+    // Same rule as the cards (plex.isMediaInLibrary), so the badge on a poster
+    // and its detail sheet always agree (audit S10).
+    const owned = plex.isMediaInLibrary(map, { id: d.id, media, title: d.title || d.name, originalTitle: d.original_title || d.original_name, year: (d.release_date || d.first_air_date || '').slice(0, 4), imdbId: d.external_ids?.imdb_id, tvdbId: d.external_ids?.tvdb_id }) || null;
     const isRequested = (isMonitored || isPending) && !owned;
     const yt = (d.videos?.results || []).filter((v) => v.site === 'YouTube');
     const trailer = yt.find((v) => v.type === 'Trailer' && v.official) || yt.find((v) => v.type === 'Trailer') || yt[0];
@@ -521,6 +557,12 @@ router.get('/:media/:id', async (req, res) => {
       }
     }
 
+    // "Open in Radarr / Sonarr" — admins only: it is the server's LAN address.
+    const canSeeArr = req.user ? req.user.role === 'admin' : !load().auth?.enabled;
+    const arrUrl = canSeeArr
+      ? await arr.webUrl(kind, { tmdbId: d.id, tvdbId: d.external_ids?.tvdb_id })
+      : null;
+
     res.json({
       id: d.id,
       media,
@@ -541,6 +583,8 @@ router.get('/:media/:id', async (req, res) => {
       inLibrary: !!owned,
       isRequested: isRequested && !owned,
       plexUrl,
+      arrUrl,
+      arrKind: arrUrl ? kind : null,
       libraryKey: owned?.ratingKey || null,
       libraryServer: owned?.server || 'Plex',
       librarySection: owned?.section || '',

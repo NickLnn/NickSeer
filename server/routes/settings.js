@@ -23,6 +23,10 @@ router.get('/status', (req, res) => res.json({ configured: !!load().configured }
 
 router.post('/', (req, res) => {
   const incoming = stripMasked(req.body || {});
+  // Accounts, the login secret and the request queue have their own endpoints
+  // (with their own checks). The Settings page already leaves them out; a
+  // hand-made body must not be able to overwrite them here (audit S4).
+  delete incoming.auth; delete incoming.requests; delete incoming.requestLog; delete incoming.aiSeen;
   incoming.configured = true;
   const saved = update(incoming);
   clearCache(); // settings changed → rebuild everything fresh
@@ -109,13 +113,16 @@ router.post('/test/:service', async (req, res) => {
 router.get('/plex/servers', async (req, res) => {
   try {
     const curSettings = load();
-    const token = req.query.token || curSettings.services?.plex?.token || '';
+    // A token typed but not saved yet comes in a header (never the address —
+    // audit S15); otherwise the saved one.
+    const typed = String(req.headers['x-plex-token'] || '');
+    const token = (typed && !typed.startsWith('••••') ? typed : '') || curSettings.services?.plex?.token || '';
     const curUrl = req.query.url || curSettings.services?.plex?.url || '';
     const servers = [];
 
     if (token) {
       try {
-        const pUrl = 'https://plex.tv/api/v2/resources?includeHttps=1&X-Plex-Token=' + encodeURIComponent(token);
+        const pUrl = 'https://plex.tv/api/v2/resources?includeHttps=1';   // token in the header below
         const tvRes = await fetch(pUrl, {
           headers: {
             'X-Plex-Token': token,
@@ -178,8 +185,9 @@ router.get('/plex/sections', async (req, res) => {
   try {
     const custom = {};
     if (req.query.url) custom.url = req.query.url;
-    if (req.query.token && req.query.token !== '__CURRENT__' && !req.query.token.startsWith('••••')) {
-      custom.token = req.query.token;
+    const typed = String(req.headers['x-plex-token'] || '');   // header, not the address (S15)
+    if (typed && typed !== '__CURRENT__' && !typed.startsWith('••••')) {
+      custom.token = typed;
     } else {
       custom.token = load().services?.plex?.token || '';
     }

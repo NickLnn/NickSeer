@@ -1,11 +1,6 @@
 // NickSeer server — HARDENED boot. Every optional router is imported defensively
 // so a missing file can NEVER crash the server (which was showing a blank app
 // via a cached page while the container restart-looped).
-//
-// CHANGE IN THIS PATCH: mounts the new (additive) auth-roles.js router, which
-// adds POST /api/auth/users/role so an admin can change an existing user's
-// role later (Admin ⇄ Requester) — needed for "profiles are users, I decide
-// who is requester / who is admin".
 import express from './mini.js';
 import path from 'path';
 import fs from 'fs';
@@ -15,6 +10,7 @@ import { load, update, CONFIG_DIR } from './config.js';
 import { snapshot, restore } from './lib/cache.js';
 import { registerWarm } from './lib/warm.js';
 import authSvc from './services/auth.js';
+import { crossSiteBlocked, fromOutside, isAdminPath } from './lib/guard.js';
 import { startMonitoring } from './services/monitor.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -41,16 +37,14 @@ function ensureIntegrationSecrets() {
   if (Object.keys(patch).length) {
     console.log('');
     console.log('  ┌────────────────────────────────────────────────────────────');
-    console.log('  │ NickSeer generated new integration secrets.');
+    // The values are NOT printed (audit S15): container logs are readable by
+    // anything with Docker access (Dozzle, log shippers, support dumps).
+    console.log('  │ NickSeer generated new integration secrets:');
+    if (patch.api) console.log('  │   - the API key Requestrr / Overseerr clients send (X-Api-Key)');
+    if (patch.webhook) console.log('  │   - the token for the Radarr + Sonarr "On Import" webhook URL');
     console.log('  │');
-    console.log('  │ Requestrr / Overseerr clients — send this header:');
-    console.log(`  │   X-Api-Key: ${fresh.api.key}`);
-    console.log('  │');
-    console.log('  │ Radarr + Sonarr "On Import" webhook URL — append:');
-    console.log(`  │   ?token=${fresh.webhook.secret}`);
-    console.log('  │');
-    console.log('  │ Both are also in Settings -> Requestrr Mock API, where they can');
-    console.log('  │ be copied and regenerated. You do not need this log again.');
+    console.log('  │ Copy them from Settings -> Requestrr Mock API (admin only),');
+    console.log('  │ where they can also be regenerated.');
     console.log('  └────────────────────────────────────────────────────────────');
     console.log('');
   }
@@ -67,7 +61,6 @@ async function tryRouter(rel) {
 
 // Load all routers defensively (order preserved).
 const authRouter = await tryRouter('./routes/auth.js');
-const authRolesRouter = await tryRouter('./routes/auth-roles.js');
 const publicRouter = await tryRouter('./routes/public.js');
 const settingsRouter = await tryRouter('./routes/settings.js');
 const discoverRouter = await tryRouter('./routes/discover.js');
@@ -79,6 +72,10 @@ const overseerrRouter = await tryRouter('./routes/overseerr.js');
 const webhookRouter = await tryRouter('./routes/webhook.js');
 const pushRouter = await tryRouter('./routes/push.js');
 const passkeyRouter = await tryRouter('./routes/passkey.js');
+
+// The only routes the internal cache pre-warm may reach without a session.
+// Keep in step with prewarm() below.
+const WARM_PATHS = ['/api/discover/rows', '/api/discover/streaming', '/api/discover/ai-suggest'];
 
 // Hardened Auth Guard
 app.use((req, res, next) => {
@@ -93,22 +90,51 @@ app.use((req, res, next) => {
   // routes/webhook.js enforces its own ?token= shared secret.
   if (p.startsWith('/api/v1')) return next();
 
+  // ---- Changes sent by another website (audit S4) -----------------------
+  // Uses the browser's own Sec-Fetch-Site marker, not addresses: works the
+  // same on the LAN address, the Cloudflare address and the installed app.
+  if (crossSiteBlocked(req)) {
+    return res.status(403).json({ ok: false, error: 'Changes are only accepted from NickSeer\'s own pages.' });
+  }
 
   // ---- Internal cache pre-warm ------------------------------------------
   // prewarm() calls the discovery routes over loopback so it populates the
   // exact cache keys the real routes read. Accept it only from 127.0.0.1 AND
   // with the correct API key, so it is not reachable through the tunnel.
+  //
+  // This used to test req.ip, which mini.js fills from CF-Connecting-IP /
+  // X-Forwarded-For whenever the TCP peer is a "trusted proxy" — and the default
+  // trusted ranges are every private network. So any LAN or Docker host could
+  // send `CF-Connecting-IP: 127.0.0.1` and pass. Because the bypass returned
+  // next() before the admin checks below, the Requestrr API key then worked as
+  // a full admin credential (read and write /api/settings, user management).
+  //
+  // Now: the SOCKET address must be loopback (headers are ignored), and the
+  // bypass only covers the exact read-only routes prewarm() calls.
   if (req.headers['x-nickseer-warm'] === '1') {
-    const fromLoopback = req.ip === '127.0.0.1' || req.ip === '::1';
+    const peer = String(req.socket?.remoteAddress || '').replace(/^::ffff:/, '');
+    const fromLoopback = peer === '127.0.0.1' || peer === '::1';
+    const warmable = req.method === 'GET' && WARM_PATHS.includes(p);
     const expected = c.api?.key || '';
     const supplied = String(req.headers['x-api-key'] || '');
-    if (fromLoopback && expected && supplied.length === expected.length &&
+    if (fromLoopback && warmable && expected && supplied.length === expected.length &&
         crypto.timingSafeEqual(Buffer.from(supplied), Buffer.from(expected))) {
+      // Routes must trust this flag, never the header itself (a signed-in user
+      // can send the header; only this guard can set the flag).
+      req.isWarm = true;
       return next();
     }
   }
 
-  if (!c.auth?.enabled) return next();
+  if (!c.auth?.enabled) {
+    // Login off: no identity, so admin pages would be open to anyone who can
+    // reach NickSeer. After first-run setup, keep them to the home network —
+    // not through the Cloudflare tunnel or any proxy (audit S4).
+    if (c.configured && isAdminPath(p) && fromOutside(req)) {
+      return res.status(403).json({ ok: false, error: 'Login is switched off, so admin settings only open on the home network. Turn on login (Settings → Users) to manage NickSeer from outside.' });
+    }
+    return next();
+  }
   if (p === '/api/health') return next();
   if (p.startsWith('/api/auth/login') || p.startsWith('/api/auth/status') || p.startsWith('/api/auth/profiles') || p.startsWith('/api/auth/plex') || p.startsWith('/api/auth/passkey/login')) return next();
   if (p.startsWith('/api/public')) return next();
@@ -121,8 +147,18 @@ app.use((req, res, next) => {
   if (p.startsWith('/api/settings') && p !== '/api/settings/status' && u.role !== 'admin') return res.status(403).json({ error: 'admin access required' });
   if (p.startsWith('/api/health-detail') && u.role !== 'admin') return res.status(403).json({ error: 'admin access required' });
   if (p.startsWith('/api/discover/live') && u.role !== 'admin') return res.status(403).json({ error: 'admin access required' });
+  // Starts a full Plex library scan (audit S18). The button lives on the
+  // admin-only Info page; the server now says so too.
+  if (p === '/api/status/plex/sync' && u.role !== 'admin') return res.status(403).json({ ok: false, error: 'Only an admin can start a Plex scan.' });
   if ((p === '/api/auth/users' || p === '/api/auth/users/role' || p === '/api/auth/users/delete') && u.role !== 'admin') {
     return res.status(403).json({ error: 'admin access required' });
+  }
+
+  // A "view as" session (admin acting as a normal user) may use the app, but
+  // must not change that user's sign-in or put the admin's device on their
+  // notifications.
+  if (u.actingAdmin && (p.startsWith('/api/auth/passkey/register') || p === '/api/auth/passkey/remove' || p === '/api/push/subscribe' || p === '/api/push/test' || p === '/api/auth/act-as')) {
+    return res.status(403).json({ ok: false, error: `Not available while viewing as ${u.username}.` });
   }
 
   req.user = u;
@@ -131,7 +167,6 @@ app.use((req, res, next) => {
 
 if (passkeyRouter) app.use('/api/auth/passkey', passkeyRouter);
 if (authRouter) app.use('/api/auth', authRouter);
-if (authRolesRouter) app.use('/api/auth', authRolesRouter);
 if (publicRouter) app.use('/api/public', publicRouter);
 if (settingsRouter) app.use('/api/settings', settingsRouter);
 if (discoverRouter) app.use('/api/discover', discoverRouter);
@@ -172,7 +207,7 @@ async function prewarm(reason) {
       const engine = m.default || m;
       const users = [null, ...authSvc.listUsers().map((u) => u.username)].slice(0, 13);
       for (const userId of users) {
-        try { await engine.recommend({ userId: userId || undefined }); }
+        try { await engine.recommend({ userId: userId || undefined, wait: true }); }
         catch (e) { console.warn(`[warm] home for ${userId || 'default'} failed: ${e.message}`); }
       }
       return users.length;
@@ -191,7 +226,18 @@ async function prewarm(reason) {
   // landed, so a slow local model is never asked to serve several at once.
   // Not awaited by callers that only care about the main warm-up timing.
   const t1 = Date.now();
-  const aiUsers = [null, ...authSvc.listUsers().map((u) => u.username)].slice(0, 13);
+  // Only profiles that opened AI Suggestions in the last 30 days (recorded by
+  // the route, settings `aiSeen`), plus admins. It used to be every account —
+  // 13 reruns of the local model back to back after each restart and every
+  // 6 h. Anyone else still gets the instant rule-based list on first open,
+  // with the AI order following a few seconds later, and is warmed from then on.
+  const AI_RECENT_MS = 30 * 24 * 3600 * 1000;
+  const aiSeen = load().aiSeen || {};
+  const recent = (name) => Date.now() - (Number(aiSeen[name]) || 0) < AI_RECENT_MS;
+  const aiUsers = [
+    ...(recent('all') ? [null] : []),
+    ...authSvc.listUsers().filter((u) => u.role === 'admin' || recent(u.username)).map((u) => u.username)
+  ].slice(0, 13);
   for (const u of aiUsers) {
     try {
       const q = u ? `&userId=${encodeURIComponent(u)}` : '';
@@ -232,12 +278,16 @@ function saveCacheSnapshot(reason) {
 }
 
 registerWarm(prewarm);
+
+// Give every account its permanent Requestrr id before Requestrr can ask
+// (audit S3). Existing accounts keep their current numbers.
+try { authSvc.ensureRequestrrIds(); } catch (e) { console.warn('[auth] could not assign Requestrr ids:', e.message); }
 loadCacheSnapshot();
 
 ensureIntegrationSecrets();
 const server = app.listen(PORT, () => {
   console.log(`NickSeer running on http://0.0.0.0:${PORT} (routers: ${[
-  authRouter && 'auth', authRolesRouter && 'auth-roles', publicRouter && 'public', settingsRouter && 'settings', discoverRouter && 'discover',
+  authRouter && 'auth', publicRouter && 'public', settingsRouter && 'settings', discoverRouter && 'discover',
   statusRouter && 'status', requestRouter && 'request', healthRouter && 'health-detail', requestsRouter && 'requests'
 ].filter(Boolean).join(', ')} )`);
 
@@ -293,6 +343,14 @@ function handleShutdown(signal) {
     process.exit(0);
   }, 3000).unref();
 }
+
+// Last line of defence. Node's default for an unhandled promise rejection is to
+// exit the process, so any fire-and-forget promise that rejects (a background
+// notification, a timer callback) restarted the container for every user.
+// Log it and keep serving; mini.js handles the per-request cases itself.
+process.on('unhandledRejection', (reason) => {
+  console.error('[server] unhandled rejection (kept running):', reason?.stack || reason);
+});
 
 process.on('SIGTERM', () => handleShutdown('SIGTERM'));
 process.on('SIGINT', () => handleShutdown('SIGINT'));

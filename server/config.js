@@ -23,7 +23,7 @@ const DEFAULTS = {
   omdb: { apiKey: '' },
   imdb: { movieListId: '8647021', tvListId: '' },
   boxoffice: { source: 'bom', area: '' },
-  ai: { provider: 'none', openaiApiKey: '', openaiModel: 'gpt-4o-mini', ollamaUrl: '', ollamaModel: 'llama3.1', ollamaEmbedModel: 'nomic-embed-text' },
+  ai: { provider: 'none', openaiApiKey: '', localApiKey: '', openaiModel: 'gpt-4o-mini', ollamaUrl: '', ollamaModel: 'llama3.1', ollamaEmbedModel: 'nomic-embed-text' },
   recommendation: { level: 1, historyDepth: 300, dedupeSeries: true },
   cache: { ttlHours: 24 },
   // Local login. Users now may also carry a Plex identity (plexId, plexToken,
@@ -183,6 +183,10 @@ export function redacted() {
   c.services.gluetun.password = mask(c.services.gluetun.password);
   c.tmdb.apiKey = mask(c.tmdb.apiKey); c.tmdb.readToken = mask(c.tmdb.readToken);
   c.omdb.apiKey = mask(c.omdb.apiKey); c.ai.openaiApiKey = mask(c.ai.openaiApiKey);
+  // Audit S16: these two were sent to the browser in full.
+  if (c.ai?.localApiKey) c.ai.localApiKey = mask(c.ai.localApiKey);
+  if (c.tvdb?.apiKey) c.tvdb.apiKey = mask(c.tvdb.apiKey);
+  if (c.services?.overseerr?.apikey) c.services.overseerr.apikey = mask(c.services.overseerr.apikey);
   if (c.telegram?.botToken) c.telegram.botToken = mask(c.telegram.botToken);
   if (c.discord?.webhookUrl) c.discord.webhookUrl = mask(c.discord.webhookUrl);
   if (c.api?.key) c.api.key = mask(c.api.key);

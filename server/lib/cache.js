@@ -6,6 +6,15 @@
 const store = new Map(); // key -> { value, expires }
 const DAY = 24 * 60 * 60 * 1000;
 
+// Audit S14 — two additions:
+//  * In-flight sharing: callers asking for a key that is being computed RIGHT
+//    NOW wait for that same computation instead of each starting their own
+//    (three people opening Home after a restart built it three times over).
+//  * A size cap: there was no limit. At the cap, expired entries are dropped
+//    first, then the oldest-written ones. ~700 entries is normal here.
+const MAX_ENTRIES = Math.max(100, Number(process.env.CACHE_MAX_ENTRIES) || 20000);
+const inflight = new Map(); // key -> Promise of the value being computed
+
 export function get(key) {
   const hit = store.get(key);
   if (!hit) return undefined;
@@ -13,28 +22,60 @@ export function get(key) {
   return hit.value;
 }
 
+function makeRoom() {
+  if (store.size < MAX_ENTRIES) return;
+  const now = Date.now();
+  for (const [k, hit] of store) if (now > hit.expires) store.delete(k);
+  // Map iterates in insertion order and set() re-inserts, so the first keys
+  // are the ones written longest ago.
+  for (const k of store.keys()) { if (store.size < MAX_ENTRIES) break; store.delete(k); }
+}
+
 export function set(key, value, ttl = DAY) {
+  if (store.has(key)) store.delete(key);   // re-insert: now the newest
+  else makeRoom();
   store.set(key, { value, expires: Date.now() + ttl });
   return value;
 }
 
-export function del(key) { store.delete(key); }
+// Removing a key also forgets a computation still running for it, so its
+// (now outdated) result is not stored when it finishes — see cached().
+export function del(key) { store.delete(key); inflight.delete(key); }
 export function delPrefix(prefix) {
   for (const k of store.keys()) {
     if (k.startsWith(prefix)) store.delete(k);
   }
+  for (const k of inflight.keys()) {
+    if (k.startsWith(prefix)) inflight.delete(k);
+  }
 }
-export function clear() { store.clear(); }
+export function clear() { store.clear(); inflight.clear(); }
 
 // Wrap an async producer with caching. If force is true, ignore any cached
 // value and recompute (then store the fresh one).
+// A computation already running for the key is shared — also by a forced
+// refresh, since it is producing a fresh value at this very moment anyway.
+// A failure is not cached; every waiter gets the error and the next call
+// tries again.
 export async function cached(key, ttl, producer, force = false) {
   if (!force) {
     const hit = get(key);
     if (hit !== undefined) return hit;
   }
-  const value = await producer();
-  return set(key, value, ttl);
+  const running = inflight.get(key);
+  if (running) return running;
+  const job = (async () => {
+    try {
+      const value = await producer();
+      // Store only if nobody removed the key (del/delPrefix/clear) meanwhile.
+      if (inflight.get(key) === job) set(key, value, ttl);
+      return value;
+    } finally {
+      if (inflight.get(key) === job) inflight.delete(key);
+    }
+  })();
+  inflight.set(key, job);
+  return job;
 }
 
 export function ageInfo(key) {
@@ -115,3 +156,4 @@ export function restore(json) {
 }
 
 export function size() { return store.size; }
+export function inflightCount() { return inflight.size; }

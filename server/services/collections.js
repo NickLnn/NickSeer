@@ -1,15 +1,17 @@
 import { load } from '../config.js';
+import tmdb from './tmdb.js';
 import plex from './plex.js';
 import arr from './arr.js';
 import engine from '../recommend/engine.js';
 import { cached, TTL_DAY, TTL_HOUR } from '../lib/cache.js';
 
-function tmdbBase() {
-  const c = load();
-  return {
-    apiKey: c.tmdb?.apiKey || '',
-    language: c.tmdb?.language || 'en-US'
-  };
+// TMDB goes through services/tmdb.js like the rest of the app (audit S13).
+// Collections used to build its own URLs with the v3 `api_key` only, so with
+// just a read access token configured it found nothing; it also had its own
+// language handling and no shared time limit.
+function tmdbConfigured() {
+  const t = load().tmdb || {};
+  return !!(t.readToken || t.apiKey);
 }
 
 const TOP_COLLECTION_IDS = [
@@ -100,12 +102,9 @@ function pseudoRandom(seedStr) {
 }
 
 async function fetchTmdbCollection(id) {
-  const { apiKey, language } = tmdbBase();
-  if (!apiKey) throw new Error('TMDB not configured');
-  const url = `https://api.themoviedb.org/3/collection/${id}?api_key=${apiKey}&language=${language}`;
-  const res = await fetch(url);
-  if (!res.ok) return null;
-  return res.json();
+  if (!tmdbConfigured()) throw new Error('TMDB not configured');
+  try { return await tmdb.collection(id); }
+  catch (e) { if (/^TMDB 404\b/.test(String(e.message))) return null; throw e; }
 }
 
 export function formatRevenue(n) {
@@ -132,11 +131,9 @@ export function formatFullCurrency(n) {
 async function getMovieFinancials(movieId) {
   return cached(`movie:financials:${movieId}`, TTL_DAY * 7, async () => {
     try {
-      const { apiKey } = tmdbBase();
-      if (!apiKey) return { revenue: 0, budget: 0 };
-      const res = await fetch(`https://api.themoviedb.org/3/movie/${movieId}?api_key=${apiKey}`);
-      if (!res.ok) return { revenue: 0, budget: 0 };
-      const data = await res.json();
+      if (!tmdbConfigured()) return { revenue: 0, budget: 0 };
+      const data = await tmdb.movieBrief(movieId).catch(() => null);
+      if (!data) return { revenue: 0, budget: 0 };
       return {
         revenue: typeof data.revenue === 'number' && data.revenue > 0 ? data.revenue : 0,
         budget: typeof data.budget === 'number' && data.budget > 0 ? data.budget : 0
@@ -240,8 +237,7 @@ export async function getCollection(id) {
 }
 
 async function buildAllCollections(userId) {
-  const { apiKey } = tmdbBase();
-  if (!apiKey) return { incomplete: [], popular: [], completed: [], all: [] };
+  if (!tmdbConfigured()) return { incomplete: [], popular: [], completed: [], all: [] };
 
   const [libMap, userAffinity, radarrSet] = await Promise.all([
     plex.libraryMap().catch(() => ({})),

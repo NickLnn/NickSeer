@@ -30,17 +30,20 @@ A modern, self-hosted discovery hub and request manager for **Plex** & **Jellyfi
 - **Multi-Server Detection:** Seamlessly switches between your owned servers and invited/shared friend servers with instant library section re-scanning.
 - **Selective Library Sync:** Choose exactly which movie and TV libraries to scan for ownership and exclude shared friend libraries.
 - **Universal IMDb & TMDB Badges:** High-contrast yellow `[IMDb]` scores and secondary `[TMDB]` ratings on all posters and detail modals.
+- **Search titles and people:** the search bar finds movies, TV shows, actors and directors. Matching people appear in their own row above the titles — tap one to open their page and filmography.
 
 ### 📱 2. Native Mobile App Experience (PWA) & Cloudflare Ready
 - **Installable PWA (iOS & Android):** Add to Home Screen to run NickSeer as a full-screen native standalone app with zero browser URL bar or browser chrome.
 - **Sleek Minimalist Navigation:** Modern vector SVG bottom navigation bar with Apple TV / Netflix styling.
-- **Overseerr-Style Season Selector:** Interactive season request table with individual episode counts, master toggles, and smooth bottom-sheet modals.
+- **Overseerr-Style Season Selector:** Interactive season request table with individual episode counts, master toggles, and smooth bottom-sheet modals. Each season shows its real status — **Available**, **Partially available**, **Requested** or **Pending approval** — from Plex, Sonarr and the approval queue, and only the seasons you don't have yet start selected.
 - **Swipe-to-Dismiss Sheets:** Detail, person and request sheets can be dragged down to close, with the backdrop fading as you drag.
 - **Pull to Refresh:** pull down from the top of any list view to reload it.
 - **Tabs that behave like an app:** each tab remembers where you were scrolled to, tab changes cross-fade, and tapping the tab you are already on jumps back to the top.
 - **Portrait artwork on phones:** the slideshow uses the tall poster on small screens, placed below the top bar so faces are not hidden behind it.
 - **Share sheet:** share any title from its detail sheet with the native iOS / Android share menu.
 - **Opens Plex and IMDb apps (iPhone / iPad):** "Open in Plex" and IMDb links open the installed app on that title, and fall back to the web page if the app is not installed.
+- **Studio logo beside the title:** the streaming service / studio logo on a title's detail sheet sits right next to its name.
+- **Open in Radarr / Sonarr (admins):** a title's detail sheet has an "Open in Radarr" (movies) or "Open in Sonarr" (series) button that jumps straight to that title in Radarr or Sonarr, next to the "Open in Plex" button. It uses the Radarr / Sonarr address from Settings, so it opens wherever that address is reachable (usually your home network).
 - **App icon badge:** admins see the number of requests waiting for approval on the Home Screen icon.
 - **Updates itself:** the installed app notices when a newer version is deployed and reloads at a safe moment — no need to close and reopen it.
 - **Tuned for real phones:** posters are requested at the size they are actually drawn, long rails are capped on small screens, and rating badges are painted only for cards near the viewport — together these cut decoded image memory on the Movies/TV tabs by roughly 75% and keep scrolling at a steady frame rate.
@@ -52,6 +55,7 @@ A modern, self-hosted discovery hub and request manager for **Plex** & **Jellyfi
 - **Smart Filtering:** Intelligent genre affinity scoring automatically filters out children's cartoons, kids' TV, and concert films for viewers who primarily watch mature prestige dramas and thrillers.
 - **Contextual Justifications:** Every recommendation includes a concise 4-6 word AI reason (e.g. *"Gritty crime saga with intense drama"*).
 - Supports **Ollama**, **llama.cpp**, **LM Studio**, and **OpenAI (GPT-4o-mini)**.
+- A local AI server that needs a key (llama.cpp `--api-key`) gets its own **Local server key** setting; your OpenAI key is never sent to it.
 
 ### 🎨 4. Authentic Official Brand Vector Assets
 - **Exact Official SVGs:** Directly integrated from official GitHub repositories for **Radarr**, **Sonarr**, **Tautulli**, **Plex**, **SABnzbd**, **Gluetun**, and major streaming platforms (**Netflix**, **Disney+**, **Prime Video**, **Max**, **Apple TV+**, **Paramount+**).
@@ -59,13 +63,15 @@ A modern, self-hosted discovery hub and request manager for **Plex** & **Jellyfi
 ### 👥 5. Netflix-Style Multi-User Profiles & RBAC
 - **"Who's Watching?" Profile Picker:** Switch between family profiles seamlessly.
 - **Role-Based Access Control (RBAC):** Admin users manage users, approvals, and server settings. Standard user accounts (family/friends) are automatically restricted from viewing backend configurations, server hostnames, or other users' request history.
-- **Sign in with Plex:** One-click Plex OAuth authentication that auto-provisions user profiles. Works from phones and the installed Home Screen app as well as desktop.
+- **Sign in with Plex:** One-click Plex OAuth authentication that auto-provisions user profiles — only for the owner of your Plex server and the people it is shared with; any other Plex account is refused. Works from phones and the installed Home Screen app as well as desktop.
 - **Sign in with Face ID / Touch ID / Windows Hello:** after signing in once, add a passkey from the profile menu and use your device's unlock from then on. Requires the site to be served over https.
 - **Profile rules:** admins see every profile and can browse as any of them; standard users only ever see and use their own. The list of accounts is not shown to anyone who is signed out.
+- **View as a user:** when an admin picks a standard user's profile, NickSeer switches to that user for real — same Home, same request window, and requests go into the approval queue under their name. A "Back to <admin>" button in the top bar returns to the admin account without signing in again. The view-as session cannot change that user's sign-in or notification devices, and it ends after 12 hours.
 
 ### 📥 6. Request Management & Approvals Workflow
 - **Automated Routing:** Automatically checks Plex library availability; if missing, routes requests directly to Radarr (Movies) or Sonarr (TV).
 - **Admin Approvals Queue:** Dedicated tabs (`⏳ Pending`, `✓ Approved`, `✕ Declined`, `All`) with live badge counts and inline request editing (*quality profiles, root folder paths, tags*).
+- **Simple requests for users:** non-admin users pick a quality — **4K Ultra HD**, **Full HD 1080p** or **Any** — and whether it's a Movie or Documentary (TV Series or Docuseries for shows). They see one total of free storage instead of your folders and profiles. NickSeer suggests the matching profile (4K → your 4K HDR profile, 1080p → your 1080p MID profile) and sends documentaries to your documentaries folder; you see the picks as coloured tags in Requests and can change the suggestion before approving.
 
 ### 🤖 7. Overseerr API Compatibility & Requestrr Discord Bot
 - **Full `/api/v1` Emulation:** Built-in drop-in Overseerr API compatibility layer allowing tools like **Requestrr** to interact directly with NickSeer.
@@ -82,6 +88,7 @@ A modern, self-hosted discovery hub and request manager for **Plex** & **Jellyfi
 - **Instant Alerts:** Dispatches rich notification cards to **Telegram** and **Discord** for request events (Pending, Approved, Declined, Available).
 - **Push notifications to your phone:** turn them on from the profile menu. Admins are told about new requests; requesters are told when theirs is approved, declined or available. No third-party service or account is needed. On iPhone this requires the app to be installed to the Home Screen (iOS 16.4 or later).
 - **Host Telemetry & Monitoring:** Live CPU utilization, thermal sensor monitoring, RAM telemetry, and sustained temperature threshold alerts.
+- **What's using CPU & RAM:** tap the CPU or RAM card in System Info to see every running container with its CPU share and memory, sorted by CPU or RAM, highest or lowest first. Optional: it needs read access to Docker's statistics (see the commented lines in `docker-compose.yml`).
 
 ### 🎬 10. Movie Collections & Franchise Browser
 - **Franchise Sagas:** Interactive collection browsing with complete franchise completion tracking and batch requesting.

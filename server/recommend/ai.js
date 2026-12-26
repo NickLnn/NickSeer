@@ -73,7 +73,10 @@ async function chat(messages, prompt, opts = {}) {
   }
   if (ai.provider === 'ollama') {
     if (isOpenAICompatible(ai.ollamaUrl)) {
-      return openaiCompatibleChat(ai.ollamaUrl, ai.openaiApiKey || 'sk-local-dummy', ai.ollamaModel || 'local', messages, opts);
+      // Never the OpenAI key: it would go to whatever server is at this
+      // address (audit S16). A local server started with --api-key gets its
+      // own optional key; otherwise a dummy one.
+      return openaiCompatibleChat(ai.ollamaUrl, ai.localApiKey || 'sk-local-dummy', ai.ollamaModel || 'local', messages, opts);
     }
     return ollamaNative(prompt, opts.timeout || DEFAULT_TIMEOUT);
   }

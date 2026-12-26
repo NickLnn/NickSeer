@@ -10,6 +10,7 @@ import sabnzbd from '../services/sabnzbd.js';
 import gluetun from '../services/gluetun.js';
 import { ping as aiPing } from '../recommend/ai.js';
 import system from '../services/system.js';
+import dockerstats from '../services/dockerstats.js';
 
 const router = express.Router();
 
@@ -48,6 +49,13 @@ router.get('/system', (req, res) => {
   } catch (e) {
     res.status(200).json({ error: e.message });
   }
+});
+
+// System Info › "What's using CPU & RAM": per-container usage from Docker.
+// Admin-only like the rest of /api/health-detail (index.js guard).
+router.get('/usage', async (req, res) => {
+  try { res.json(await dockerstats.usage()); }
+  catch (e) { res.status(200).json({ ok: false, reason: 'error', error: e.message }); }
 });
 
 // Full-window AI test for the Settings button (give the model more time here).

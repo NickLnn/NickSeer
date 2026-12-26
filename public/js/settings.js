@@ -439,7 +439,8 @@ case 'tautulli':
         ${field('OpenAI API Key', 'ai.openaiApiKey', current.ai.openaiApiKey)}
         ${field('OpenAI Model', 'ai.openaiModel', current.ai.openaiModel, { ph: 'gpt-4o-mini' })}
         ${field('Ollama URL', 'ai.ollamaUrl', current.ai.ollamaUrl, { ph: 'http://192.168.1.100:11434' })}
-        ${field('Ollama Model', 'ai.ollamaModel', current.ai.ollamaModel, { ph: 'llama3.1' })}`;
+        ${field('Ollama Model', 'ai.ollamaModel', current.ai.ollamaModel, { ph: 'llama3.1' })}
+        ${field('Local server key', 'ai.localApiKey', current.ai.localApiKey || '', { ph: 'optional', hint: 'Only if your local AI server requires a key (llama.cpp --api-key). Your OpenAI key is never sent to the local server.' })}`;
 
     case 'users':
       return `<div id="usersPane"><p class="row-sub"><span class="sp">⟳</span> Loading user accounts…</p></div>`;
@@ -571,10 +572,9 @@ async function loadPlexServers() {
   try {
     collect();
     const tokVal = current.services?.plex?.token || '';
-    const qs = new URLSearchParams();
-    if (tokVal && !tokVal.startsWith('••••')) qs.set('token', tokVal);
-
-    const res = await fetch('/api/settings/plex/servers?' + qs.toString(), { headers: authHeaders() }).then(r => r.json());
+    // A typed token travels as a header, never in the address (audit S15).
+    const hdrs = { ...authHeaders(), ...(tokVal && !tokVal.startsWith('••••') ? { 'X-Plex-Token': tokVal } : {}) };
+    const res = await fetch('/api/settings/plex/servers', { headers: hdrs }).then(r => r.json());
     if (res.ok && Array.isArray(res.servers) && res.servers.length) {
       plexServersCache = res.servers;
       const currentUrl = (current.services?.plex?.url || '').trim();
@@ -667,9 +667,9 @@ async function loadPlexLibraries(showToast = false) {
 
     const qs = new URLSearchParams();
     if (urlVal) qs.set('url', urlVal);
-    if (tokVal && !tokVal.startsWith('••••')) qs.set('token', tokVal);
+    const hdrs = { ...authHeaders(), ...(tokVal && !tokVal.startsWith('••••') ? { 'X-Plex-Token': tokVal } : {}) };
 
-    const res = await fetch('/api/settings/plex/sections?' + qs.toString(), { headers: authHeaders() }).then((r) => r.json());
+    const res = await fetch('/api/settings/plex/sections?' + qs.toString(), { headers: hdrs }).then((r) => r.json());
     
     if (listWrap) {
       if (!res.ok || !res.sections || !res.sections.length) {
@@ -851,6 +851,8 @@ function wireUserRows() {
       const role = sel.value;
       const r = await fetch('/api/auth/users/role', { method: 'POST', headers: { 'Content-Type': 'application/json', ...authHeaders() }, body: JSON.stringify({ username, role }) }).then((x) => x.json());
       toast(r.ok ? `✓ ${username} set to ${role}` : (r.error || 'failed'), r.ok ? 'ok' : 'bad');
+      // Refused (e.g. the only admin): redraw so the list shows the real role.
+      if (!r.ok) loadUsers();
     };
   });
 
@@ -870,28 +872,35 @@ function wireUserRows() {
       if (!confirm(`Delete user ${username}?`)) return;
       const r = await fetch('/api/auth/users/delete', { method: 'POST', headers: { 'Content-Type': 'application/json', ...authHeaders() }, body: JSON.stringify({ username }) }).then((x) => x.json());
       if (r.ok) { toast(`✓ Deleted ${username}`, 'ok'); loadUsers(); }
+      else toast(r.error || 'Could not delete', 'bad');
     };
   });
 }
 
 function userRow(u) {
-  const initials = (u.username || '?').slice(0, 2).toUpperCase();
+  // Names come from Plex too (import uses each friend's free-text friendly
+  // name), so everything from the account is escaped before it is HTML.
+  const name = escHTML(u.username || '');
+  const initials = escHTML((u.username || '?').slice(0, 2).toUpperCase());
   const isAdmin = u.role === 'admin';
+  // Accounts imported from Plex have no password (audit S6).
+  const noPw = u.password === false
+    ? `<div class="field-hint" style="margin:2px 0 0;font-size:12px;white-space:nowrap;">No password · signs in with Plex</div>` : '';
   return `
-    <div class="user-row" data-user="${u.username}">
+    <div class="user-row" data-user="${name}">
       <div class="user-av">${initials}</div>
       <div class="user-info">
-        <div class="user-name">${u.username}</div>
+        <div style="min-width:0"><div class="user-name">${name}</div>${noPw}</div>
         <div class="user-role-wrap">
-          <select class="custom-select role-select" data-user="${u.username}">
+          <select class="custom-select role-select" data-user="${name}">
             <option value="admin" ${isAdmin ? 'selected' : ''}>🛡️ Admin</option>
             <option value="user" ${!isAdmin ? 'selected' : ''}>👤 User</option>
           </select>
         </div>
       </div>
       <div class="user-actions">
-        <button type="button" class="mini-btn btn-change-pw" data-pw="${u.username}">🔑 Change password</button>
-        <button type="button" class="mini-btn danger btn-del-user" data-del="${u.username}">🗑️ Delete</button>
+        <button type="button" class="mini-btn btn-change-pw" data-pw="${name}">🔑 ${u.password === false ? 'Set password' : 'Change password'}</button>
+        <button type="button" class="mini-btn danger btn-del-user" data-del="${name}">🗑️ Delete</button>
       </div>
     </div>
   `;

@@ -23,6 +23,7 @@
 import http from 'http';
 import crypto from 'crypto';
 import { buildPersonView } from '../../server/services/personview.js';
+import { sumStorage } from '../../server/lib/quality.js';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -42,6 +43,8 @@ const MIME = {
 // ---------------------------------------------------------------------------
 // Fixtures
 // ---------------------------------------------------------------------------
+// Sets a counter if it ever executes — the sandbox check reads window.__xss.
+const XSS = '<img src=x onerror="window.__xss=(window.__xss||0)+1">';
 const ROWS = 8;
 const PER_ROW = 30;
 
@@ -212,12 +215,12 @@ function liveNow() {
         })
       }),
       base(ep, {
-        user: 'Maria', grandparent: ep.title, title: 'The Long Night', type: 'episode', state: 'playing', sessionKey: '42',
+        user: 'Maria', grandparent: ep.title, title: 'The Long Night Before the Very Last Morning of the Kingdom', type: 'episode', state: 'playing', sessionKey: '42',
         player: 'Living Room', device: 'tvOS', resolution: '1080', is4k: false,
         videoCodec: 'H264', dynamicRange: 'SDR', audioCodec: 'EAC3', audioChannels: '5.1',
         videoDecision: 'direct play', audioDecision: 'direct play', transcode: 'direct play', container: 'MKV', bandwidth: 11200,
         detail: det({
-          duration: 3420000, viewOffset: 600000 + elapsed, season: 2, episode: 5, episodeTitle: 'The Long Night',
+          duration: 3420000, viewOffset: 600000 + elapsed, season: 2, episode: 5, episodeTitle: 'The Long Night Before the Very Last Morning of the Kingdom',
           file: { name: 'Sandbox Show - S02E05 - The Long Night [WEBDL-1080p].mkv', size: 3221225472, container: 'MKV', bitrate: 7400, streamContainer: 'MKV', streamBitrate: 7400, qualityProfile: 'Original', optimized: false, synced: false },
           video: { decision: 'direct play',
             src: { codec: 'H264', profile: 'high', level: '41', width: 1920, height: 1080, resolution: '1080p', bitrate: 6600, bitDepth: 8, fps: '24', dynamicRange: 'SDR', scan: 'progressive', aspect: '1.78', chroma: '4:2:0', primaries: 'bt709', colorSpace: 'bt709', trc: 'bt709' },
@@ -422,16 +425,41 @@ const SB_USERS = [
   { username: 'kostas', role: 'user', plex: false }
 ];
 const sbAuth = { on: false, plexAs: 'maria', pin: 4200, checks: 0 };
+// "View as" tokens: sb:va:<user>:<admin>  (mirrors auth.makeActAsToken)
 function sbViewer(req) {
+  const va = /^Bearer\s+sb:va:([^:]+):(.+)$/i.exec(req?.headers?.authorization || '');
+  if (va) { const u = SB_USERS.find((x) => x.username === va[1]); return u ? { ...u, actingAdmin: va[2] } : null; }
   const m = /^Bearer\s+sb:(.+)$/i.exec(req?.headers?.authorization || '');
   return m ? SB_USERS.find((u) => u.username === m[1]) || null : null;
 }
 const sbDeploy = { n: 0 };
-const sbSeen = { statusAuth: [] };
+const sbUsage = { on: true };
+const sbSeen = { statusAuth: [], requestAuth: [] };
+let sbPlexSyncs = 0;
+const sbMoProbe = { on: false };
+const MO_PROBE = String.raw`(function(){
+  var Real = window.MutationObserver, stats = {};
+  window.__mo = { stats: stats, reset: function(){ for (var k in stats) delete stats[k]; } };
+  window.MutationObserver = function(cb){
+    var st = (new Error().stack || '').split('\n').slice(1).map(function(l){ var m = l.match(/\/js\/([\w.-]+\.js)/); return m && m[1]; }).filter(Boolean)[0] || '?';
+    return new Real(function(muts, o){
+      var t = performance.now();
+      try { return cb(muts, o); } finally {
+        var s = stats[st] || (stats[st] = { calls: 0, ms: 0 });
+        s.calls++; s.ms += performance.now() - t;
+      }
+    });
+  };
+  window.MutationObserver.prototype = Real.prototype;
+})();`;
 function sbApi(pathname, url, body, req) {
   if (pathname === '/api/sandbox/deploy') { sbDeploy.n++; return { deploy: sbDeploy.n }; }
+  if (pathname === '/api/sandbox/moprobe') { sbMoProbe.on = url.searchParams.get('on') === '1'; return { on: sbMoProbe.on }; }
   if (pathname === '/api/sandbox/seen') return sbSeen;
+  // Audit S4: what the browser marks its own requests as (Sec-Fetch-Site).
+  if (pathname === '/api/sandbox/echo') return { method: req?.method, site: req?.headers?.['sec-fetch-site'] || null };
   if (pathname === '/api/discover/media-status') sbSeen.statusAuth.push(req?.headers?.authorization || '');
+  if (pathname === '/api/request') sbSeen.requestAuth.push(req?.headers?.authorization || '');
   if (pathname === '/api/sandbox/auth') {
     if (url.searchParams.has('mode')) sbAuth.on = url.searchParams.get('mode') === 'on';
     if (url.searchParams.get('plexAs')) sbAuth.plexAs = url.searchParams.get('plexAs');
@@ -439,7 +467,14 @@ function sbApi(pathname, url, body, req) {
   }
   if (!sbAuth.on) return undefined;
   const me = sbViewer(req);
-  const pub = (u) => ({ username: u.username, name: u.username, role: u.role });
+  const pub = (u) => ({ username: u.username, name: u.username, role: u.role, ...(u.actingAdmin ? { actingAdmin: u.actingAdmin } : {}) });
+  if (pathname === '/api/auth/act-as') {
+    if (!me || me.role !== 'admin' || me.actingAdmin) return { __status: 403, ok: false, error: 'Admin only' };
+    const t = SB_USERS.find((x) => x.username.toLowerCase() === String(body?.username || '').toLowerCase());
+    if (!t) return { ok: false, error: 'No such account.' };
+    if (t.role === 'admin') return { ok: false, error: 'That account is an admin.' };
+    return { ok: true, token: `sb:va:${t.username}:${me.username}`, user: { ...pub(t), actingAdmin: me.username } };
+  }
   if (pathname === '/api/public/bootstrap') {
     return { auth: { enabled: true, hasAdmin: true, plexLogin: true, approvals: false }, me: me ? { ok: true, user: pub(me) } : { ok: false }, health: { configured: true }, isAdmin: me?.role === 'admin' };
   }
@@ -463,6 +498,17 @@ function sbApi(pathname, url, body, req) {
     return { ok: true, pending: false, token: 'sb:' + u.username, user: { username: u.username, role: u.role } };
   }
   if (pathname === '/api/settings/users' && me?.role !== 'admin') return { error: 'admin access required' };
+  // Settings → Users (audit S6): one Plex-imported account without a password,
+  // and one whose Plex friendly name carries markup.
+  if (pathname === '/api/auth/users') {
+    if (me?.role !== 'admin') return { __status: 403, ok: false, error: 'Admin only' };
+    return { ok: true, enabled: true, approvals: false, users: [
+      { username: 'nick', role: 'admin', plex: true, thumb: '', rid: 1, password: true },
+      { username: 'maria', role: 'user', plex: true, thumb: '', rid: 2, password: false },
+      { username: 'kostas', role: 'user', plex: false, thumb: '', rid: 3, password: false },
+      { username: XSS, role: 'user', plex: false, thumb: '', rid: 4, password: true }
+    ] };
+  }
   return undefined;
 }
 
@@ -482,7 +528,44 @@ function api(pathname, url, body, req) {
   // login-enhance.js's getMe() returns r.user and app.js reads .username off it.
   if (pathname === '/api/auth/me') return { ok: true, user: { username: 'Sandbox', name: 'Sandbox', role: 'admin' } };
   if (pathname === '/api/auth/profiles') return { profiles: [{ id: 'Sandbox', name: 'Sandbox', username: 'Sandbox', role: 'admin' }] };
+  // System Info › host dashboard + "What's using CPU & RAM".
+  //   ?usage=off on the page URL is not needed: GET /api/sandbox/usage?mode=off
+  //   makes /usage answer "not connected" (no Docker access).
+  if (pathname === '/api/sandbox/usage') { sbUsage.on = url.searchParams.get('mode') !== 'off'; return { ...sbUsage }; }
+  if (pathname === '/api/health-detail/system') {
+    return {
+      device: { model: 'Sandbox NAS', hostname: 'sandbox', osName: 'DSM 7.2', kernel: '5.10', arch: 'x64', uptimeText: '3d 4h' },
+      cpu: { temperature: 59, maxTemperature: 93, tempSource: 'sensor', usagePercent: 6.8, model: '12th Gen Intel(R) Core(TM) i7-12700', cores: 20, loadAvg: [1.71, 4.27, 3.9] },
+      ram: { usedPercent: 41, availableText: '37.6 GB', usedText: '26.4 GB', totalText: '64 GB' },
+      disks: [{ mount: '/volume1', availableText: '4 TB', totalText: '16 TB', usedText: '12 TB', usedPercent: 75, filesystem: 'btrfs' }],
+      process: { version: 'v24', uptimeText: '2h', memory: { rss: '120 MB', heapUsed: '40 MB', heapTotal: '60 MB' }, pid: 1 }
+    };
+  }
+  if (pathname === '/api/health-detail/usage') {
+    if (!sbUsage.on) return { ok: false, reason: 'not-connected' };
+    const GB = 1024 ** 3, MB = 1024 ** 2;
+    const mk = (name, image, cpuPercent, memBytes, extra = {}) => ({ name, image, cpuPercent, cpuCores: +(cpuPercent / 5).toFixed(2), memBytes, memText: memBytes >= GB ? (memBytes / GB).toFixed(2) + ' GB' : Math.round(memBytes / MB) + ' MB', ...extra });
+    const items = [
+      mk('llama', 'ghcr.io/ggml-org/llama.cpp:server', 20, 8 * GB),
+      mk('plex', 'plexinc/pms-docker', 2.5, 800 * MB),
+      mk('sonarr', 'lscr.io/linuxserver/sonarr', 0.4, 310 * MB),
+      mk('radarr', 'lscr.io/linuxserver/radarr', 0.3, 420 * MB),
+      mk('nickseer', 'nickseer-nickseer', 0.1, 120 * MB),
+      mk('a-very-long-container-name-that-should-be-cut-off-with-dots', 'registry.example/some/very/long/image/path:latest', 1.2, 2.5 * GB),
+      mk(XSS, XSS, 0, 5 * MB),
+      mk('broken', 'x', 0, 0, { failed: true, memText: '—' })
+    ];
+    return { ok: true, at: Date.now(), count: items.length, items };
+  }
   if (pathname === '/api/status') return { ok: true, services: [] };
+  // Plex card on Info (S18): the first "Sync now" starts a scan, the next one
+  // within the cooldown gets the server's "recently scanned" reply.
+  if (pathname === '/api/status/plex') return { server: 'Sandbox Plex', scannedAt: Date.now() - 60000, sections: [{ title: 'Movies', type: 'movie', total: 120, matched: 118, percent: 98 }, { title: 'TV Shows', type: 'show', total: 40, episodes: 1650, matched: 39, percent: 97 }] };
+  if (pathname === '/api/status/plex/sync') {
+    sbPlexSyncs = (sbPlexSyncs || 0) + 1;
+    return sbPlexSyncs === 1 ? { ok: true, triggered: ['Movies', 'TV Shows'], detail: null }
+      : { ok: true, recent: true, retryInSec: 110, message: 'Plex was asked to scan moments ago — it is still working. You can start another in 2 min.' };
+  }
   // Request counter, to prove prefetch + click share ONE detail request.
   if (pathname === '/api/sandbox/hits') return apiHits;
   if (pathname === '/api/discover/home') return { rows, cold: false };
@@ -505,7 +588,9 @@ function api(pathname, url, body, req) {
     const hits = allItems.filter((it) => (it.title || '').toLowerCase().includes(q)).slice(0, 20);
     // A title TMDB has no poster for, so the no-artwork card is visible.
     if (q.length >= 2 && 'gemini'.includes(q)) hits.splice(1, 0, { id: 990001, media: 'movie', title: 'Gemini', year: '2022', poster: null, backdrop: null, rating: 7.7 });
-    return hits;
+    if (url.searchParams.get('people') !== '1') return hits;
+    const folk = [{ id: 501, name: 'Greta Sandbox', department: 'Directing', photo: null, knownFor: ['Dune'] }, { id: 502, name: 'Tom Sandbox', department: 'Acting', photo: null, knownFor: [] }, { id: 503, name: 'Sandbox ' + XSS, department: 'Acting', photo: null, knownFor: [] }];
+    return { titles: hits, people: folk.filter((p) => p.name.toLowerCase().includes(q)) };
   }
 
   if (pathname === '/api/discover/media-status') {
@@ -556,6 +641,9 @@ function api(pathname, url, body, req) {
       inLibrary: Number(detail[2]) % 3 === 0,
       libraryKey: Number(detail[2]) % 3 === 0 ? String(7000000 + Number(detail[2])) : null,
       plexUrl: Number(detail[2]) % 3 === 0 ? 'https://app.plex.tv/desktop' : null,
+      // Admin-only "Open in Radarr / Sonarr" (real server sends it to admins only).
+      arrUrl: Number(detail[2]) % 3 === 0 ? `http://127.0.0.1:7878/${detail[1] === 'tv' ? 'series/sandbox-show' : 'movie/' + detail[2]}` : null,
+      arrKind: Number(detail[2]) % 3 === 0 ? (detail[1] === 'tv' ? 'sonarr' : 'radarr') : null,
       streamingService: Number(detail[2]) % 3 === 0 ? { key: 'paramount', name: 'Paramount+' } : null,
       isRequested: false,
       seriesStatus: detail[1] === 'tv' ? 'ended' : null,
@@ -594,15 +682,78 @@ function api(pathname, url, body, req) {
       external_ids: { imdb_id: 'nm0000001' }, combined_credits: { cast, crew }
     }, { isOwned });
   }
-  if (pathname === '/api/request/options') return { profiles: [], rootFolders: [], tags: [] };
+  // Request options. One of each list carries markup, as would a profile, folder
+  // or tag named that way in Radarr/Sonarr: it must render as text, never run.
+  if (pathname === '/api/request/options') {
+    const kind = url.searchParams.get('media') === 'tv' ? 'sonarr' : 'radarr';
+    // Non-admin (or the signed-out "Everyone" profile): the simple window —
+    // no profiles, folders or tags; one storage total. Same shape as
+    // server/routes/request.js, storage summed by the real sumStorage().
+    const me = sbViewer(req);
+    if (!me || me.role !== 'admin') {
+      const TB = 1024 ** 4;
+      const storage = sumStorage([
+        { roots: [{ path: '/movies' }, { path: '/documentaries' }], disks: [{ path: '/', freeSpace: 0.2 * TB, totalSpace: 0.5 * TB }, { path: '/movies', freeSpace: 5.1 * TB, totalSpace: 18.2 * TB }, { path: '/documentaries', freeSpace: 2.7 * TB, totalSpace: 9.1 * TB }] },
+        { roots: [{ path: '/tv' }], disks: [{ path: '/tv', freeSpace: 5.1 * TB, totalSpace: 18.2 * TB }] }
+      ]);
+      return { kind, media: url.searchParams.get('media') || 'movie', autoApprove: false, simple: true, defaultQuality: '1080', storage: { free: storage.free, total: storage.total }, servers: [], profiles: [], rootFolders: [], tags: [], requestAs: { name: me?.username || 'maria', email: '' } };
+    }
+    return {
+      kind, media: url.searchParams.get('media') || 'movie', autoApprove: false,
+      servers: [{ id: kind, name: kind === 'sonarr' ? 'Sonarr (Default)' : 'Radarr (Default)' }],
+      profiles: [{ id: 4, name: '4K HDR MID' }, { id: 6, name: 'HD-1080p MID' }, { id: 9, name: XSS }],
+      rootFolders: [{ path: '/movies', label: '/movies (529 GB)' }, { path: '/documentaries', label: '/documentaries (2.7 TB)' }, { path: '/movies-4k', label: XSS }],
+      tags: [{ id: 1, label: 'kids' }, { id: 2, label: XSS }],
+      defaultProfileId: 4, defaultRootFolder: '/movies',
+      requestAs: { name: 'maria', email: '' }
+    };
+  }
+  // Per-season status (UI/UX audit). tmdbId 9002 = everything already there or
+  // asked for; any other id = one season of every kind.
+  if (pathname === '/api/request/seasons') {
+    const id = url.searchParams.get('tmdbId');
+    if (id === '9002') return { ok: true, inSonarr: true, inPlex: true, seasons: {
+      1: { state: 'available', requestable: false, have: 10, of: 10, monitored: true },
+      2: { state: 'requested', requestable: false, have: 0, of: 8, monitored: true },
+      3: { state: 'pending', requestable: false, have: 0, of: 8, monitored: false } } };
+    return { ok: true, inSonarr: true, inPlex: true, seasons: {
+      1: { state: 'available', requestable: false, have: 10, of: 10, monitored: true },
+      2: { state: 'partial', requestable: false, have: 5, of: 10, monitored: true },
+      3: { state: 'requested', requestable: false, have: 0, of: 8, monitored: true },
+      4: { state: 'pending', requestable: false, have: 0, of: 8, monitored: false },
+      5: { state: 'partial', requestable: true, have: 3, of: 8, monitored: false },
+      6: { state: 'missing', requestable: true, have: 0, of: 8, monitored: false } } };
+  }
   if (pathname === '/api/settings/users') return { users: [] };
+
+  // Decline (UI/UX audit): r1 plays "another admin already approved it", every
+  // other id declines fine.
+  const decl = /^\/api\/requests\/([^/]+)\/decline$/.exec(pathname);
+  if (decl) return decl[1] === 'r1' ? { ok: false, error: 'It was already approved.', stale: true } : { ok: true };
+  // Approve: r1 plays "another admin declined it meanwhile", r0 "being approved
+  // right now" (second admin mid-way), others succeed after a short wait.
+  const appr = /^\/api\/requests\/([^/]+)\/approve$/.exec(pathname);
+  if (appr) {
+    const answer = appr[1] === 'r1' ? { ok: false, error: 'It was already declined.', stale: true }
+      : appr[1] === 'r0' ? { ok: false, error: 'It is being approved right now.', busy: true }
+      : { ok: true, id: 1 };
+    return new Promise((r) => setTimeout(() => r(answer), 600));
+  }
 
   // Requests tab — one of every kind the audit log can now produce, including
   // the Discord-as-admin case behind the unexplained additions.
   if (pathname === '/api/requests') {
     const h = 3600e3, now = Date.now();
     return { ok: true, admin: true, requests: [
+      // Simple (non-admin) requests: quality + type, and the suggested profile/folder.
+      { id: 'q1', status: 'pending', media: 'movie', tmdbId: 693134, title: 'Dune: Part Two', by: 'maria', byRole: 'user', source: 'app', at: now - 0.2 * h, quality: '4k', type: 'main', suggested: true, qualityProfileId: 4, rootFolder: '/movies' },
+      { id: 'q2', status: 'pending', media: 'tv', tmdbId: 137594, title: 'Planet Earth III', by: 'kostas', byRole: 'user', source: 'app', at: now - 0.4 * h, quality: '1080', type: 'docu', suggested: true, qualityProfileId: 6, rootFolder: '/documentaries', seasons: [1] },
+      { id: 'q3', status: 'pending', media: 'movie', tmdbId: 515042, title: 'Free Solo', by: 'maria', byRole: 'user', source: 'app', at: now - 0.6 * h, quality: 'any', type: 'docu', suggested: true, qualityProfileId: null, rootFolder: '/documentaries' },
       { id: 'r1', status: 'pending', media: 'movie', tmdbId: 603, title: 'The Matrix', by: 'maria', byRole: 'user', source: 'app', at: now - 1 * h },
+      // A row as it could have been stored BEFORE options were validated: every
+      // free-text field a requester controlled holds markup.
+      { id: 'r0', status: 'pending', media: 'movie', tmdbId: 604, title: 'Hostile Request', by: 'eve', byRole: 'user', source: 'app', at: now - 0.5 * h, qualityProfileId: XSS, rootFolder: XSS, tags: [XSS], newTags: [XSS, 'family-night'] },
+      { id: 'r7', status: 'pending', media: 'movie', tmdbId: 605, title: 'Normal Request', by: 'maria', byRole: 'user', source: 'app', at: now - 0.7 * h, qualityProfileId: 4, rootFolder: '/movies-4k', tags: [1], newTags: ['family-night'] },
       { id: 'r2', status: 'approved', decidedBy: 'auto', result: 'added', media: 'movie', tmdbId: 550, title: 'Fight Club', by: 'nick', byRole: 'admin', source: 'discord', external: '1', at: now - 2 * h },
       { id: 'r3', status: 'approved', decidedBy: 'auto', result: 'added', media: 'movie', tmdbId: 11, title: 'Star Wars', by: 'nick', byRole: 'admin', source: 'collection', collection: 'Star Wars Collection', at: now - 3 * h },
       { id: 'r4', status: 'failed', decidedBy: 'auto', result: 'failed', media: 'tv', tmdbId: 1399, title: 'Game of Thrones', by: 'Requestrr Bot', byRole: 'external', source: 'discord', external: null, error: 'Sonarr: root folder missing', at: now - 4 * h },
@@ -713,6 +864,13 @@ const server = http.createServer((req, res) => {
     //   get one extra comment line, i.e. new bytes and a new ETag, without
     //   touching the files on disk.
     const ext = path.extname(file).toLowerCase();
+    // Watcher measuring (UI/UX audit): GET /api/sandbox/moprobe?on=1 makes
+    // index.html load a classic script first that counts every
+    // MutationObserver callback and the time it takes, per source file
+    // (window.__mo). Off by default; sandbox only.
+    if (sbMoProbe.on && rel === 'index.html') {
+      buf = Buffer.from(String(buf).replace('<meta charset="UTF-8" />', '<meta charset="UTF-8" /><script>' + MO_PROBE + '</script>'));
+    }
     if (sbDeploy.n && (rel === 'js/app.js' || rel === 'index.html')) {
       const mark = ext === '.html' ? `\n<!-- sandbox deploy ${sbDeploy.n} -->\n` : `\n// sandbox deploy ${sbDeploy.n}\n`;
       buf = Buffer.concat([buf, Buffer.from(mark)]);

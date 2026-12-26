@@ -1,7 +1,7 @@
 // Plex — taste signal + library ownership + library detail (counts + matched %)
 // + custom server/section filtering and force-scan trigger.
 import { load } from '../config.js';
-import { cached, TTL_DAY, del, delPrefix } from '../lib/cache.js';
+import { del, delPrefix } from '../lib/cache.js';
 
 function cfg(custom = {}) {
   if (custom.url && custom.token) return { base: custom.url.replace(/\/+$/, ''), token: custom.token };
@@ -12,12 +12,12 @@ function cfg(custom = {}) {
   return { base: s.url.replace(/\/+$/, ''), token: s.token };
 }
 
-async function call(pathname, params = {}, custom = {}) {
+async function call(pathname, params = {}, custom = {}, timeoutMs = 8000) {
   const { base, token } = cfg(custom);
   const url = new URL(base + pathname);
-  url.searchParams.set('X-Plex-Token', token);
   for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
-  const res = await fetch(url, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(8000) });
+  // Header, not ?X-Plex-Token= — addresses end up in logs (audit S15).
+  const res = await fetch(url, { headers: { Accept: 'application/json', 'X-Plex-Token': token }, signal: AbortSignal.timeout(timeoutMs) });
   if (!res.ok) throw new Error(`plex ${res.status}: ${await res.text()}`);
   return res.json();
 }
@@ -110,7 +110,11 @@ async function scan() {
   const { services } = load();
   const selectedLibs = services.plex?.selectedLibraries;
 
-  try {
+  // No try/catch around this on purpose. It used to swallow every error and
+  // return whatever had been built so far — an empty or half-filled map — which
+  // the caller then cached as "the library" for 24 hours. A scan that cannot
+  // finish must THROW so scanCached() can keep the last complete one.
+  {
     const root = await call('/');
     server = root?.MediaContainer?.friendlyName || 'Plex';
     machineIdentifier = root?.MediaContainer?.machineIdentifier || '';
@@ -125,7 +129,9 @@ async function scan() {
         if (!isSelected) continue;
       }
 
-      const all = await call(`/library/sections/${sec.key}/all`, { includeGuids: 1 });
+      // The whole section in one response; 8s was too tight for a large library
+      // and a timeout here now fails the scan rather than dropping the section.
+      const all = await call(`/library/sections/${sec.key}/all`, { includeGuids: 1 }, {}, SECTION_TIMEOUT_MS);
       const items = all?.MediaContainer?.Metadata || [];
       let matched = 0, episodes = 0;
 
@@ -167,8 +173,10 @@ async function scan() {
 
         if (tmdbId) {
           hasAnyMatch = true;
+          // Typed only. A bare `<tmdbId>` key used to be written too, shared by
+          // movies and TV — TMDB numbers overlap between the two, so owning a
+          // movie marked an unrelated series "In library" (audit S10).
           map[typePrefix + tmdbId] = entry;
-          if (!map[String(tmdbId)]) map[String(tmdbId)] = entry;
         }
 
         if (imdbId) {
@@ -189,13 +197,10 @@ async function scan() {
 
           for (const v of variants) {
             hasAnyMatch = true;
+            // Typed only (the untyped `title:<name>` keys matched a movie
+            // against a series of the same name).
             map[`title:${typePrefix}${v}`] = entry;
-            if (!map[`title:${v}`]) map[`title:${v}`] = entry;
-
-            if (itemYear) {
-              map[`title:${typePrefix}${v}:${itemYear}`] = entry;
-              if (!map[`title:${v}:${itemYear}`]) map[`title:${v}:${itemYear}`] = entry;
-            }
+            if (itemYear) map[`title:${typePrefix}${v}:${itemYear}`] = entry;
           }
         }
 
@@ -212,64 +217,50 @@ async function scan() {
         percent: items.length ? Math.round((matched / items.length) * 100) : 0
       });
     }
-  } catch (e) {
-    console.warn('[plex] scan failed:', e.message);
   }
   return { map, detail: { server, sections: sectionsOut, scannedAt: Date.now() } };
 }
 
+// Is this title in the Plex library? Returns the library entry or false.
+// Same rules everywhere (cards, the detail sheet, collections, Requestrr):
+//   1. TMDB id of the SAME kind (movie:<id> / tv:<id>);
+//   2. IMDb id (unique across kinds);
+//   3. TVDB id — series only;
+//   4. title of the same kind with the same year (±1, release dates differ
+//      between countries);
+//   5. title of the same kind with no year — ONLY when one side has no year
+//      to compare. It used to apply always, so owning "IT" (1990) marked
+//      "IT" (2017) as "In library" and it could not be requested (audit S10).
 export function isMediaInLibrary(map, query = {}) {
   if (!map || typeof map !== 'object') return false;
   const id = query.id != null ? String(query.id) : null;
   const media = query.media === 'tv' || query.media === 'show' ? 'tv' : 'movie';
   const typePrefix = media === 'tv' ? 'tv:' : 'movie:';
 
-  // 1. Check primary prefixed key
   if (id && map[typePrefix + id]) return map[typePrefix + id];
 
-  // 2. Check bare ID
-  if (id && map[id]) return map[id];
-
-  // 3. Check IMDb ID
   const imdbId = query.imdbId || query.imdb_id;
   if (imdbId && map['imdb:' + imdbId]) return map['imdb:' + imdbId];
 
-  // 4. Check TVDB ID
   const tvdbId = query.tvdbId || query.tvdb_id;
-  if (tvdbId && map['tvdb:' + tvdbId]) return map['tvdb:' + tvdbId];
+  if (media === 'tv' && tvdbId && map['tvdb:' + tvdbId]) return map['tvdb:' + tvdbId];
 
-  // 5. Check Title
-  const y = String(query.year || query.releaseDate || query.firstAirDate || query.release_date || '').slice(0, 4);
+  const y = String(query.year || query.releaseDate || query.firstAirDate || query.release_date || query.first_air_date || '').slice(0, 4);
+  const numY = /^\d{4}$/.test(y) ? Number(y) : null;
   const titles = [query.title, query.name, query.originalTitle, query.original_title].filter(Boolean);
-  if (titles.length > 0) {
-    for (const t of titles) {
-      const norm = normalizeTitle(t);
-      const clean = cleanTitle(t);
-      const variants = [...new Set([norm, clean].filter(Boolean))];
-
-      for (const v of variants) {
-        // 5a. Title + Exact Year
-        if (y) {
-          if (map[`title:${typePrefix}${v}:${y}`]) return map[`title:${typePrefix}${v}:${y}`];
-          if (map[`title:${v}:${y}`]) return map[`title:${v}:${y}`];
-
-          // 5b. Title + Adjacent Year (+-1 year tolerance)
-          const numY = parseInt(y, 10);
-          if (!isNaN(numY)) {
-            if (map[`title:${typePrefix}${v}:${numY - 1}`]) return map[`title:${typePrefix}${v}:${numY - 1}`];
-            if (map[`title:${v}:${numY - 1}`]) return map[`title:${v}:${numY - 1}`];
-            if (map[`title:${typePrefix}${v}:${numY + 1}`]) return map[`title:${typePrefix}${v}:${numY + 1}`];
-            if (map[`title:${v}:${numY + 1}`]) return map[`title:${v}:${numY + 1}`];
-          }
+  for (const t of titles) {
+    const variants = [...new Set([normalizeTitle(t), cleanTitle(t)].filter(Boolean))];
+    for (const v of variants) {
+      if (numY) {
+        for (const yy of [numY, numY - 1, numY + 1]) {
+          const hit = map[`title:${typePrefix}${v}:${yy}`];
+          if (hit) return hit;
         }
-
-        // 5c. Title without year fallback (crucial when Plex metadata lacks year)
-        if (map[`title:${typePrefix}${v}`]) return map[`title:${typePrefix}${v}`];
-        if (map[`title:${v}`]) return map[`title:${v}`];
       }
+      const any = map[`title:${typePrefix}${v}`];
+      if (any && (!numY || !/^\d{4}$/.test(String(any.year || '')))) return any;
     }
   }
-
   return false;
 }
 
@@ -346,6 +337,15 @@ export async function itemFiles(ratingKey) {
 }
 export function mapItem(it) { return { ...itemMeta(it), versions: (it.Media || []).map(versionOf) }; }
 
+// Episodes Plex has per season ({ 1: 10, 2: 4 }) — one light call (the season
+// list), not every episode. Used by the request window's season status.
+export async function seasonCounts(ratingKey) {
+  if (!/^\d+$/.test(String(ratingKey))) throw new Error('bad library key');
+  const kids = (await call(`/library/metadata/${ratingKey}/children`, {}, {}, 6000))?.MediaContainer?.Metadata || [];
+  const out = {};
+  for (const s of kids) { if (s.type === 'season' && Number(s.index) > 0) out[Number(s.index)] = Number(s.leafCount) || 0; }
+  return out;
+}
 export async function showFiles(ratingKey) {
   if (!/^\d+$/.test(String(ratingKey))) throw new Error('bad library key');
   const [show, leaves] = await Promise.all([
@@ -382,13 +382,86 @@ export function mapShow(show, leaves) {
   };
 }
 
-// Cache both the map and detail together (one scan feeds both).
-async function scanCached(force) { return cached('plex:scan', TTL_DAY, scan, force); }
+// ---------------------------------------------------------------------------
+// Library scan cache (one scan feeds both the ownership map and the detail)
+// ---------------------------------------------------------------------------
+// This used to be `cached('plex:scan', 24h, scan)` with a scan() that never
+// threw. If Plex was down or slow at the moment of a scan — typically right
+// after a NAS reboot, when the boot warm-up runs 1.5s after start — the empty
+// result was stored for a day: every "In library" badge vanished and owned
+// titles could be requested again.
+//
+// Now:
+//   * a failed scan never replaces a good one — the last complete scan keeps
+//     being served, and the next attempt is at most RETRY_AFTER_MS away;
+//   * a good scan older than REFRESH_AFTER_MS is still served immediately while
+//     ONE background rescan runs (new downloads show up without anyone waiting);
+//   * concurrent callers share a single in-flight scan;
+//   * with no good scan yet (fresh boot, Plex down) callers get an error, which
+//     they already treat as "library unknown" — and nothing is cached.
+//
+// Held in module state rather than lib/cache.js because clear() there (run on
+// every Settings save) must not throw away the only good copy. A change to the
+// Plex URL, token or selected libraries is detected by the fingerprint instead.
+const REFRESH_AFTER_MS = 30 * 60 * 1000;
+const RETRY_AFTER_MS = 60 * 1000;
+const SECTION_TIMEOUT_MS = 30000;
+
+let good = null;        // { value, at, fp } — last COMPLETE scan
+let inFlight = null;    // shared promise while a scan is running
+let lastFailAt = 0;
+let lastFailMsg = '';
+
+function fingerprint() {
+  const p = load().services?.plex || {};
+  return JSON.stringify([p.url || '', p.token || '', p.selectedLibraries || null]);
+}
+
+function refresh() {
+  if (inFlight) return inFlight;
+  const fp = fingerprint();
+  inFlight = scan()
+    .then((value) => { good = { value, at: Date.now(), fp }; lastFailAt = 0; lastFailMsg = ''; return value; })
+    .catch((e) => {
+      lastFailAt = Date.now(); lastFailMsg = e.message;
+      console.warn(`[plex] library scan failed (${good ? 'keeping the previous scan' : 'no previous scan to fall back on'}): ${e.message}`);
+      throw e;
+    })
+    .finally(() => { inFlight = null; });
+  return inFlight;
+}
+
+async function scanCached(force) {
+  const cur = good && good.fp === fingerprint() ? good : null;
+  const now = Date.now();
+  const mayRetry = now - lastFailAt > RETRY_AFTER_MS;
+
+  if (!force && cur) {
+    if (now - cur.at > REFRESH_AFTER_MS && mayRetry) refresh().catch(() => {});
+    return cur.value;
+  }
+  // Nothing usable and Plex failed moments ago: do not make every page wait
+  // out another timeout.
+  if (!force && !mayRetry) throw new Error('plex unavailable: ' + lastFailMsg);
+
+  try { return await refresh(); }
+  catch (e) { if (cur) return cur.value; throw e; }
+}
+
+// For the Downloads & Health view and tests.
+export function libraryScanState() {
+  return { hasScan: !!good, scannedAt: good ? good.at : null, scanning: !!inFlight, lastFailAt: lastFailAt || null, lastError: lastFailMsg || null };
+}
 
 export async function libraryMap(force = false) { return (await scanCached(force)).map; }
 export async function libraryTmdbIds(force = false) { return new Set(Object.keys(await libraryMap(force))); }
 export async function libraryDetail(force = false) { return (await scanCached(force)).detail; }
+// "The library may have changed." The current scan is marked stale, so the next
+// read still answers instantly from it and starts one background rescan. It is
+// deliberately NOT discarded: discarding it made the next visitor wait for a
+// full rescan, and left nothing to fall back on if that rescan failed.
 export function invalidateLibrary() {
+  if (good) good.at = 0;
   del('plex:scan');
   del('plex:librarymap');
   del('plex:stats');
@@ -418,7 +491,7 @@ export async function forceScan() {
   return { ok: true, triggered: scanned, detail };
 }
 
-export default { itemFiles, showFiles, test, testWithSections, sections, history, libraryMap, libraryTmdbIds, libraryDetail, invalidateLibrary, forceScan, isMediaInLibrary, normalizeTitle };
+export default { itemFiles, showFiles, seasonCounts, test, testWithSections, sections, history, libraryMap, libraryTmdbIds, libraryDetail, libraryScanState, invalidateLibrary, forceScan, isMediaInLibrary, normalizeTitle };
 
 
 

@@ -21,6 +21,26 @@ import { CONFIG_DIR } from '../config.js';
 
 const FILE = path.join(CONFIG_DIR, 'push.json');
 const MAX_SUBS_PER_USER = 8;
+
+// The VAPID `sub` claim: a contact address for the push service's operator.
+//
+// It was 'mailto:admin@nickseer.invalid'. Apple validates this claim and
+// answers 403 {"reason":"BadJwtToken"} for the reserved .invalid TLD, so no
+// iPhone ever received a notification (Google and Mozilla do not check it).
+// Measured against web.push.apple.com on 2026-11-14 with the same key, device
+// and payload: .invalid -> 403, mailto:…@example.org -> 201, https://… -> 201.
+//
+// The default is deliberately generic so nothing about this install (domain,
+// e-mail) is sent to the push services. To give them a real contact instead,
+// set PUSH_SUBJECT to a `mailto:` address or an `https://` URL.
+const DEFAULT_SUBJECT = 'mailto:push@example.org';
+function vapidSubject() {
+  const s = String(process.env.PUSH_SUBJECT || '').trim();
+  if (/^mailto:[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+$/.test(s) || /^https:\/\/[^\s]+$/.test(s)) return s;
+  if (s) console.warn('[push] PUSH_SUBJECT ignored — it must be mailto:name@host or an https:// URL');
+  return DEFAULT_SUBJECT;
+}
+const SUBJECT = vapidSubject();
 const b64u = (buf) => Buffer.from(buf).toString('base64url');
 const unb64u = (s) => Buffer.from(String(s), 'base64url');
 
@@ -124,6 +144,16 @@ export function unsubscribe(user, endpoint) {
   if (s.subs.length !== before) write();
   return { ok: true };
 }
+// Every device of an account — used when the account is deleted, so a later
+// account with the same name does not receive the old person's pushes.
+export function removeAllFor(username) {
+  const s = read();
+  const name = String(username || '').toLowerCase();
+  const before = s.subs.length;
+  s.subs = s.subs.filter((x) => String(x.user || '').toLowerCase() !== name);
+  if (s.subs.length !== before) write();
+  return before - s.subs.length;
+}
 export function countFor(user) {
   const username = String(user?.username || '');
   return read().subs.filter((x) => x.user === username).length;
@@ -144,10 +174,14 @@ async function sendOne(sub, message, subject) {
     body,
     signal: AbortSignal.timeout(8000)
   });
-  return res.status;
+  // Push services explain a refusal in the body (Apple: {"reason":"…"}). The
+  // bare status code is what hid the cause of the 403s for so long.
+  let reason = '';
+  if (res.status >= 300) { try { reason = (await res.text()).slice(0, 160); } catch { /* no body */ } }
+  return { status: res.status, reason };
 }
 
-export async function sendTo(usernames, message, { subject = 'mailto:admin@nickseer.invalid' } = {}) {
+export async function sendTo(usernames, message, { subject = SUBJECT } = {}) {
   const want = new Set([...usernames].map((u) => String(u).toLowerCase()));
   const s = read();
   const targets = s.subs.filter((x) => want.has(x.user.toLowerCase()));
@@ -155,10 +189,10 @@ export async function sendTo(usernames, message, { subject = 'mailto:admin@nicks
   let sent = 0;
   await Promise.allSettled(targets.map(async (sub) => {
     try {
-      const status = await sendOne(sub, message, subject);
+      const { status, reason } = await sendOne(sub, message, subject);
       if (status === 404 || status === 410) dead.add(sub.endpoint);   // device unsubscribed
       else if (status >= 200 && status < 300) sent++;
-      else console.warn(`[push] ${new URL(sub.endpoint).hostname} answered ${status}`);
+      else console.warn(`[push] ${new URL(sub.endpoint).hostname} answered ${status}${reason ? ' ' + reason : ''}`);
     } catch (e) { console.warn('[push] send failed:', e.message); }
   }));
   if (dead.size) { s.subs = s.subs.filter((x) => !dead.has(x.endpoint)); write(); }
@@ -175,6 +209,8 @@ export function messageFor(type, d = {}) {
     case 'approved':  return { to: 'requester', title: 'Request approved',  body: `${title} is on its way`,              tag: 'req-' + (d.id || title) };
     case 'declined':  return { to: 'requester', title: 'Request declined',  body: `${title} was declined`,               tag: 'req-' + (d.id || title) };
     case 'available': return { to: 'requester', title: 'Now available',     body: `${title} is ready to watch`,          tag: 'avail-' + title };
+    // 'exists' (already in Radarr/Sonarr): no push. The requester already saw
+    // "Already added" in the app or in Discord, and it may still be downloading.
     case 'failed':    return { to: 'both',      title: 'Request failed',    body: `${title} could not be added`,         tag: 'fail-' + title };
     default: return null;
   }
@@ -196,4 +232,4 @@ export async function notify(type, d = {}, admins = []) {
   } catch (e) { console.warn('[push] notify failed:', e.message); return null; }
 }
 
-export default { publicKey, subscribe, unsubscribe, countFor, sendTo, notify, messageFor, encrypt };
+export default { publicKey, subscribe, unsubscribe, removeAllFor, countFor, sendTo, notify, messageFor, encrypt };

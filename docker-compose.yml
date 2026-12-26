@@ -27,6 +27,14 @@ services:
       - /sys/class/thermal:/sys/class/thermal:ro
       - /sys/class/hwmon:/sys/class/hwmon:ro
       - /proc/meminfo:/host/proc/meminfo:ro   # bonus: accurate host RAM
+      # OPTIONAL — System Info › "What's using CPU & RAM" (per-container list).
+      # NickSeer only sends two read-only requests (list containers, read
+      # stats), but the Docker socket itself gives full control of Docker to
+      # anything running inside this container — enable it only if you accept
+      # that. Uncomment, then:  docker compose up -d   (recreates, no rebuild)
+      #- /var/run/docker.sock:/var/run/docker.sock:ro
+      # Safer alternative: run a read-only socket proxy and set
+      #   DOCKER_HOST=tcp://<proxy>:2375   under `environment:` instead.
 
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:5056/api/health"]
