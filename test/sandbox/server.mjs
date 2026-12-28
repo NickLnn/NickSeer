@@ -666,20 +666,23 @@ function api(pathname, url, body, req) {
     const statuses = {};
     for (const it of body?.items || []) {
       // Roughly a third in library, a sixth requested.
-      if (it.id % 3 === 0) statuses[it.id] = { status: 'in_library', label: 'In library' };
-      else if (it.id % 6 === 1) statuses[it.id] = { status: 'requested', label: 'Requested' };
+      const key = (it.media === 'tv' ? 'tv:' : 'movie:') + it.id;
+      if (it.id % 3 === 0) statuses[key] = statuses[it.id] = { status: 'in_library', label: 'In library' };
+      else if (it.id % 6 === 1) statuses[key] = statuses[it.id] = { status: 'requested', label: 'Requested' };
     }
-    return { statuses };
+    return { statuses, keyed: true };
   }
 
   if (pathname === '/api/discover/imdb-ratings') {
     const ratings = {}, urls = {};
     for (const it of body?.items || []) {
       const rec = byId.get(String(it.id));
-      ratings[String(it.id)] = rec ? rec.imdbRating : null;
-      if (rec && rec.imdbRating != null) urls[String(it.id)] = rec.imdbUrl;
+      for (const k of [String(it.id), (it.media === 'tv' ? 'tv:' : 'movie:') + it.id]) {
+        ratings[k] = rec ? rec.imdbRating : null;
+        if (rec && rec.imdbRating != null) urls[k] = rec.imdbUrl;
+      }
     }
-    return { ratings, urls };
+    return { ratings, urls, keyed: true };
   }
 
   // Two-phase AI Suggestions: rule-based + pending for the first AI_PENDING_MS

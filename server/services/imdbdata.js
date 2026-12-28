@@ -90,8 +90,13 @@ async function refresh() {
 
 // { rating, votes }, or null when IMDb lists no score. undefined = the file is
 // not here yet: the caller uses its other source and asks again soon.
-export async function lookup(imdbId, waitMs = 4000) {
+function wake() {
   if ((!table || Date.now() - fileTime >= DAY) && Date.now() >= nextTry && !job) job = refresh().finally(() => { job = null; });
+}
+// The same answer without waiting: undefined also means "still loading".
+export function peek(imdbId) { wake(); return table ? find(table, imdbId) : undefined; }
+export async function lookup(imdbId, waitMs = 4000) {
+  wake();
   if (!table && job) {
     let timer;
     await Promise.race([job, new Promise((r) => { timer = setTimeout(r, waitMs); })]);
@@ -100,4 +105,4 @@ export async function lookup(imdbId, waitMs = 4000) {
   return table ? find(table, imdbId) : undefined;
 }
 
-export default { lookup };
+export default { lookup, peek };

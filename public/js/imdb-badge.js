@@ -10,8 +10,12 @@ const mediaById = new Map();
 const ratingById = new Map();
 const urlById = new Map();
 const pending = new Set();
+// TMDB numbers movies and series separately, so 1399 can be a film AND a show.
+const K = (media, id) => (media === 'tv' || media === 'show' ? 'tv:' : 'movie:') + Number(id);
+const kOf = (id, media) => K(media || mediaById.get(Number(id)) || 'movie', id);
 let flushTimer = null;
-let flushing = false;
+let flushing = 0;            // requests on the wire
+const MAX_FLUSH = 3;
 
 function norm(t) { return String(t || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim(); }
 function keyOf(title, year) { return norm(title) + '|' + (year || ''); }
@@ -25,9 +29,10 @@ export function harvest(obj) {
       idByTitle.set(keyOf(it.title || it.name, year), { media, id: it.id, vote: it.rating || it.vote_average, title: it.title || it.name, year });
       idByTitle.set(keyOf(it.title || it.name, ''), { media, id: it.id, vote: it.rating || it.vote_average, title: it.title || it.name, year });
       mediaById.set(it.id, media);
-      if (it.imdbRating != null && !ratingById.has(it.id)) ratingById.set(it.id, Number(it.imdbRating));
-      if (it.imdbUrl && !urlById.has(it.id)) urlById.set(it.id, it.imdbUrl);
-      if (it.imdbId && !urlById.has(it.id)) urlById.set(it.id, `https://www.imdb.com/title/${it.imdbId}/`);
+      const k = K(media, it.id);
+      if (it.imdbRating != null) ratingById.set(k, Number(it.imdbRating));   // the server's latest
+      if (it.imdbUrl && !urlById.has(k)) urlById.set(k, it.imdbUrl);
+      if (it.imdbId && !urlById.has(k)) urlById.set(k, `https://www.imdb.com/title/${it.imdbId}/`);
     }
   };
   if (Array.isArray(obj)) { obj.forEach(harvest); return; }
@@ -55,8 +60,10 @@ if (!window.__nsImdbWrapped) {
 }
 
 function scheduleFlush() {
-  if (flushTimer || flushing) return;
-  flushTimer = setTimeout(flush, 200);
+  // Look-ahead queues a whole stretch of the row in one go, so one frame is
+  // enough to collect a batch; there is nothing left to wait 200 ms for.
+  if (flushTimer || flushing >= MAX_FLUSH) return;
+  flushTimer = setTimeout(flush, 16);
 }
 
 // No score yet, or a request that failed, is asked again later: this page can
@@ -67,18 +74,15 @@ function askAgain(ids, ms) {
 
 async function flush() {
   flushTimer = null;
-  if (flushing) return;
-  flushing = true;
-  const idToMedia = new Map();
-  for (const { media, id } of idByTitle.values()) idToMedia.set(id, media);
-  // data-id-derived entries win: they came from the card itself, not a title guess.
-  for (const [id, media] of mediaById) idToMedia.set(id, media);
+  if (flushing >= MAX_FLUSH) return;
+  flushing++;
 
   try {
     while (pending.size) {
-      const ids = [...pending].slice(0, 50);
+      const ids = [...pending].slice(0, 25);
       ids.forEach((id) => pending.delete(id));
-      const items = ids.map((id) => ({ media: idToMedia.get(id) || 'movie', id }));
+      if (pending.size) scheduleFlush();
+      const items = ids.map((k) => ({ media: k.split(':')[0], id: Number(k.split(':')[1]) }));
       try {
         const r = await fetch('/api/discover/imdb-ratings', {
           method: 'POST',
@@ -88,9 +92,11 @@ async function flush() {
         
         const ratings = r.ratings || {};
         const urls = r.urls || {};
-        for (const id of ids) {
-          ratingById.set(id, ratings[String(id)] != null ? Number(ratings[String(id)]) : null);
-          if (urls[String(id)]) urlById.set(id, urls[String(id)]);
+        for (const k of ids) {
+          // Keyed 'movie:1'; a server from before this change sends plain numbers.
+          const n = r.keyed ? k : k.split(':')[1], v = ratings[n], u = urls[n];
+          ratingById.set(k, v != null ? Number(v) : null);
+          if (u) urlById.set(k, u);
         }
         askAgain(ids, 60 * 60 * 1000);
       } catch {
@@ -100,7 +106,7 @@ async function flush() {
       schedulePaint();
     }
   } finally {
-    flushing = false;
+    flushing--;
     if (pending.size) scheduleFlush();
   }
 }
@@ -109,9 +115,10 @@ const IMDB_SVG = brandSvg('imdb', 14, 'imdb-svg');
 const IMDB_MINI_SVG = brandSvg('imdb', 11, 'imdb-svg');
 
 export function renderImdbInlineBadge(rating, url, votes, id, media, title, year) {
-  if (id && rating != null && !ratingById.has(id)) ratingById.set(id, Number(rating));
-  if (id && url && !urlById.has(id)) urlById.set(id, url);
+  const k = id ? kOf(id, media) : null;
   if (id && media) mediaById.set(id, media);
+  if (k && rating != null) ratingById.set(k, Number(rating));
+  if (k && url && !urlById.has(k)) urlById.set(k, url);
   if (id && (media || title)) {
     const y = year || '';
     if (title) {
@@ -127,12 +134,12 @@ export function renderImdbInlineBadge(rating, url, votes, id, media, title, year
   badge.setAttribute('data-nav', '');
   badge.title = 'View on IMDb';
 
-  const effId = id;
+  const effId = k;
   const effRating = rating != null ? rating : (effId ? ratingById.get(effId) : null);
   const effUrl = url || (effId ? urlById.get(effId) : null) || (title ? `https://www.imdb.com/find/?q=${encodeURIComponent(title)}` : 'https://www.imdb.com');
   badge.href = effUrl;
 
-  if (effId) badge.dataset.imdbId = effId;
+  if (effId) badge.dataset.imdbId = id;
   if (media) badge.dataset.media = media;
 
   const scoreText = effRating != null ? Number(effRating).toFixed(1) : (effId && !ratingById.has(effId) ? '...' : '');
@@ -159,9 +166,10 @@ export function prefetchRatings(items) {
   const ids = [];
   for (const it of items || []) {
     const id = Number(it && it.id); if (!id) continue;
-    ids.push(id);
     if (it.media) mediaById.set(id, it.media);
-    if (!ratingById.has(id)) pending.add(id);
+    const k = kOf(id, it.media);
+    ids.push(k);
+    if (!ratingById.has(k)) pending.add(k);
   }
   scheduleFlush();
   return new Promise((resolve) => {
@@ -171,7 +179,7 @@ export function prefetchRatings(items) {
 }
 window.imdbPrefetch = prefetchRatings;
 // undefined = not looked up yet, null = IMDb has no score.
-window.imdbRatingFor = (id) => ratingById.get(Number(id));
+window.imdbRatingFor = (id, media) => ratingById.get(kOf(id, media));
 
 function updateBadgeElement(badge) {
   // `dataset` always yields a string, but `ratingById` / `urlById` are keyed by
@@ -180,8 +188,9 @@ function updateBadgeElement(badge) {
   // filled in once the ratings fetch resolved.
   const id = Number(badge.dataset.imdbId);
   if (!id) return;
-  const rating = ratingById.get(id);
-  const url = urlById.get(id);
+  const k = kOf(id, badge.dataset.media);
+  const rating = ratingById.get(k);
+  const url = urlById.get(k);
   if (url) badge.href = url;
 
   const scoreEl = badge.querySelector('.imdb-badge-score');
@@ -293,12 +302,14 @@ function paintCard(card) {
     if (m) { tmdbRating = Number(m[0]); card.__nsTmdb = tmdbRating; }
   }
 
-  if (!ratingById.has(id)) {
-    pending.add(id);
+  const k = kOf(id, card.dataset.media);
+  if (!ratingById.has(k)) {
+    pending.add(k);
     scheduleFlush();
     return;
   }
-  const imdbRating = ratingById.get(id);
+  ahead.delete(card);
+  const imdbRating = ratingById.get(k);
 
   if (imdbRating == null && !tmdbRating) return;
   const signature = `${imdbRating || ''}_${tmdbRating || ''}`;
@@ -364,6 +375,35 @@ const liveCards = new Set();
 // to resolve is skipped on later passes until new data could change the answer.
 let harvestGen = 0;
 
+// Look-ahead along a row.
+//
+// The 400px margin below never reached sideways: rootMargin only grows the
+// PAGE's edge, and a card outside its row is clipped by the row itself, so it
+// counts as hidden until the pixel it slides in. Rows therefore asked for a
+// rating only once the poster was on screen. Now a visible card also enrols its
+// neighbours, both ways, and they are painted while still out of sight.
+const AHEAD = 24;
+const ahead = new Set();
+function enrolNeighbours(card) {
+  const row = card.parentElement;
+  if (!row || !row.classList.contains('row-scroll')) return;
+  for (const dir of ['nextElementSibling', 'previousElementSibling']) {
+    let c = card[dir];
+    for (let i = 0; i < AHEAD && c; i++, c = c[dir]) if (!c.dataset.ratingDone && c.classList.contains('card')) ahead.add(c);
+  }
+}
+// app.js calls this as it builds a card: a rating that came with the title, or
+// is already known, is on the poster from its first frame.
+window.imdbPaintNow = (card, item) => {
+  const k = K(card.dataset.media, card.dataset.id);
+  // null = the server already looked, and IMDb has no score.
+  if (item && item.imdbRating !== undefined && ratingById.get(k) == null) {
+    if (item.imdbRating !== null) ratingById.set(k, Number(item.imdbRating));
+    else if (!ratingById.has(k)) { ratingById.set(k, null); askAgain([k], 60 * 60 * 1000); }
+  }
+  if (ratingById.has(k)) paintCard(card);
+};
+
 let paintFrame = null;
 function schedulePaint() {
   if (paintFrame) return;
@@ -373,6 +413,9 @@ function schedulePaint() {
       if (!card.isConnected) { liveCards.delete(card); continue; }
       paintCard(card);
     }
+    for (const card of ahead) {
+      if (!card.isConnected) ahead.delete(card); else paintCard(card);
+    }
     paintMeta();
   });
 }
@@ -381,7 +424,7 @@ function schedulePaint() {
 const cardObserver = new IntersectionObserver((entries) => {
   let dirty = false;
   for (const e of entries) {
-    if (e.isIntersecting) { liveCards.add(e.target); dirty = true; }
+    if (e.isIntersecting) { liveCards.add(e.target); enrolNeighbours(e.target); dirty = true; }
     else liveCards.delete(e.target);
   }
   if (dirty) schedulePaint();

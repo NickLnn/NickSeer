@@ -1,4 +1,7 @@
 import { escHTML } from './util.js';
+// The AI writes `why`, and titles come from outside: every such text goes through
+// t() before it joins HTML. A reason containing a tag used to run as code.
+const t = (v) => escHTML(String(v ?? ''));
 // Overlay teardown is centralised in app.js: closing #modal by hand here left
 // the modal card populated (a YouTube iframe kept playing) and, now that the
 // body scroll lock exists, would have left the page frozen.
@@ -45,14 +48,15 @@ function injectStyles() {
 function card(it) {
   const c = document.createElement('div');
   c.className = 'card'; c.setAttribute('data-nav', ''); c.tabIndex = 0;
+  c.setAttribute('role', 'button'); c.setAttribute('aria-label', [it.title, it.year].filter(Boolean).join(', '));
   c.style.position = 'relative'; c.style.borderRadius = '12px'; c.style.overflow = 'hidden'; c.style.background = '#1a1a24'; c.style.cursor = 'pointer';
   c.innerHTML = `
-    ${it.poster ? `<img class="card-poster" loading="lazy" src="${it.poster}" alt="" style="width:100%;aspect-ratio:2/3;object-fit:cover;display:block">` : `<div class="card-fallback" style="width:100%;aspect-ratio:2/3;display:grid;place-items:center;color:#9aa0ad">${it.title || 'No image'}</div>`}
+    ${it.poster ? `<img class="card-poster" loading="lazy" src="${t(it.poster)}" alt="" style="width:100%;aspect-ratio:2/3;object-fit:cover;display:block">` : `<div class="card-fallback" style="width:100%;aspect-ratio:2/3;display:grid;place-items:center;color:#9aa0ad">${t(it.title || 'No image')}</div>`}
     ${it.rating ? `<div class="card-badge" style="position:absolute;top:8px;left:8px;background:rgba(0,0,0,.7);color:#f5c518;font-size:11px;font-weight:800;padding:3px 7px;border-radius:6px">★ ${Number(it.rating).toFixed(1)}</div>` : ''}
-    ${it.why ? `<div class="why-chip" title="${it.why}" style="position:absolute;top:8px;right:8px;background:rgba(30,136,199,.92);color:#fff;font-size:10px;font-weight:700;padding:3px 7px;border-radius:6px;max-width:80%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${it.why}</div>` : ''}
+    ${it.why ? `<div class="why-chip" title="${t(it.why)}" style="position:absolute;top:8px;right:8px;background:rgba(30,136,199,.92);color:#fff;font-size:10px;font-weight:700;padding:3px 7px;border-radius:6px;max-width:80%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${t(it.why)}</div>` : ''}
     <div class="card-info" style="position:absolute;inset:auto 0 0 0;padding:26px 10px 10px;background:linear-gradient(0deg,rgba(0,0,0,.9),transparent)">
-      <div class="card-name" style="font-size:13px;font-weight:700;color:#fff">${it.title || ''}</div>
-      <div class="card-year" style="font-size:11px;color:#9aa0ad">${it.year || ''}</div>
+      <div class="card-name" style="font-size:13px;font-weight:700;color:#fff">${t(it.title)}</div>
+      <div class="card-year" style="font-size:11px;color:#9aa0ad">${t(it.year)}</div>
     </div>`;
   c.addEventListener('click', () => openDetail(it));
   return c;
@@ -72,14 +76,14 @@ async function openDetail(item) {
   const d = await api(`/api/discover/${media}/${item.id}`);
   if (d.error) { cardEl.innerHTML = `<div style="padding:40px">${escHTML(d.error)}</div>`; return; }
   const imdbBadge = d.imdbRating ? `<span class="imdb-badge"><span class="imdb-logo">IMDb</span><span class="imdb-score"><b>${d.imdbRating.toFixed(1)}</b>/10</span></span>` : '';
-  const ytBtn = d.trailerKey ? `<a class="btn btn-ghost btn-yt" data-nav target="_blank" href="https://www.youtube.com/watch?v=${d.trailerKey}">YouTube</a>` : '';
-  const imdbBtn = d.imdbUrl ? `<a class="btn btn-imdb" data-nav target="_blank" rel="noopener" href="${d.imdbUrl}">IMDb ↗</a>` : '';
-  const hero = d.trailerKey ? `<div class="modal-video"><iframe src="https://www.youtube.com/embed/${d.trailerKey}?rel=0&modestbranding=1" allow="encrypted-media; picture-in-picture" allowfullscreen></iframe></div>` : `<div class="modal-hero" style="background-image:url(${d.backdrop || ''})"></div>`;
+  const ytBtn = d.trailerKey ? `<a class="btn btn-ghost btn-yt" data-nav target="_blank" href="https://www.youtube.com/watch?v=${encodeURIComponent(d.trailerKey)}">YouTube</a>` : '';
+  const imdbBtn = d.imdbUrl ? `<a class="btn btn-imdb" data-nav target="_blank" rel="noopener" href="${t(d.imdbUrl)}">IMDb ↗</a>` : '';
+  const hero = d.trailerKey ? `<div class="modal-video"><iframe src="https://www.youtube.com/embed/${encodeURIComponent(d.trailerKey)}?rel=0&modestbranding=1" allow="encrypted-media; picture-in-picture" allowfullscreen></iframe></div>` : `<div class="modal-hero" style="background-image:url('${t(d.backdrop)}')"></div>`;
   
   let ownBadgesHtml = '';
     if (d.inLibrary) {
     if (d.plexUrl) {
-      ownBadgesHtml += `<a class="own-pill in-lib interactive-lib-pill" href="${d.plexUrl}" target="_blank" rel="noopener noreferrer" title="Open in Plex"><span class="own-tick">✓</span>In library <span style="font-size:11px;opacity:0.85;margin-left:3px;">↗</span></a>`;
+      ownBadgesHtml += `<a class="own-pill in-lib interactive-lib-pill" href="${t(d.plexUrl)}" target="_blank" rel="noopener noreferrer" title="Open in Plex"><span class="own-tick">✓</span>In library <span style="font-size:11px;opacity:0.85;margin-left:3px;">↗</span></a>`;
     } else {
       ownBadgesHtml += '<span class="own-pill in-lib" title="In your Plex library"><span class="own-tick">✓</span>In library</span>';
     }
@@ -87,10 +91,10 @@ async function openDetail(item) {
   if (media === 'tv' && d.seriesStatus) ownBadgesHtml += '<span class="own-pill ' + (d.seriesStatus === 'ended' ? 'ended' : 'cont') + '">' + (d.seriesStatus === 'ended' ? '■ Ended' : '● Continuing') + '</span>';
   
   cardEl.innerHTML = `<button class="modal-close" data-nav id="aisModalClose">✕</button>${hero}<div class="modal-body">
-    <div class="title-row"><h2 class="modal-title">${d.title || ''}</h2><div class="own-badges">${ownBadgesHtml}</div></div>${d.tagline ? `<div class="modal-tagline">${d.tagline}</div>` : ''}
-    <div class="modal-meta">${d.year ? `<span>${d.year}</span>` : ''}${d.rating ? `<span style="color:var(--gold)">★ ${d.rating.toFixed(1)}</span>` : ''}<span class="chip">${media === 'tv' ? 'TV' : 'Movie'}</span>${(d.genres || []).slice(0, 3).map((g) => `<span class="chip">${g}</span>`).join('')}${imdbBadge}</div>
-    ${item.why ? `<div class="why-chip" style="position:static;display:inline-block;margin-bottom:12px">${item.why}</div>` : ''}
-    <p class="modal-overview">${d.overview || 'No description available.'}</p>
+    <div class="title-row"><h2 class="modal-title">${t(d.title)}</h2><div class="own-badges">${ownBadgesHtml}</div></div>${d.tagline ? `<div class="modal-tagline">${t(d.tagline)}</div>` : ''}
+    <div class="modal-meta">${d.year ? `<span>${t(d.year)}</span>` : ''}${d.rating ? `<span style="color:var(--gold)">★ ${d.rating.toFixed(1)}</span>` : ''}<span class="chip">${media === 'tv' ? 'TV' : 'Movie'}</span>${(d.genres || []).slice(0, 3).map((g) => `<span class="chip">${t(g)}</span>`).join('')}${imdbBadge}</div>
+    ${item.why ? `<div class="why-chip" style="position:static;display:inline-block;margin-bottom:12px">${t(item.why)}</div>` : ''}
+    <p class="modal-overview">${t(d.overview || 'No description available.')}</p>
     <div class="modal-actions"><button class="btn btn-accent" id="aisReq">Request</button>${ytBtn}${imdbBtn}</div></div>`;
   
   cardEl.querySelector('#aisModalClose')?.addEventListener('click', closeAllOverlays);
@@ -196,6 +200,7 @@ function init() {
     else if (!here) stopPolling();   // navigated away mid-rerank
   });
   obs.observe(app() || document.body, { childList: true, subtree: true });
+  if (isActive() && !document.getElementById('aisView')) render();   // opened or refreshed straight on this page
 }
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => setTimeout(init, 300));
 else setTimeout(init, 300);

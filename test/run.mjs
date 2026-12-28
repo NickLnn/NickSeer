@@ -1198,6 +1198,104 @@ await test('malformed tokens are rejected without throwing', () => {
   } finally { globalThis.fetch = realFetch; cfg.save(before); }
 }
 
+// --- IMDb scores sent with the lists -----------------------------------------
+{
+  const cache = await import('../server/lib/cache.js');
+  const cfg = await import('../server/config.js');
+  const R = (await import('../server/services/ratings.js')).default;
+  const express = (await import('../server/mini.js')).default;
+  const before = JSON.parse(JSON.stringify(cfg.load()));
+  const realFetch = globalThis.fetch;
+  const asked = [];
+  let tmdbUp = true, slow = 0;
+  const json = (o, status = 200) => ({ ok: status === 200, status, json: async () => o, text: async () => '' });
+  globalThis.fetch = async (u, o) => {
+    const url = new URL(String(u));
+    if (url.hostname === '127.0.0.1') return realFetch(u, o);
+    asked.push(url.hostname + url.pathname);
+    if (slow) await new Promise((r) => setTimeout(r, slow));
+    const m = url.pathname.match(/^\/3\/(movie|tv)\/(\d+)\/external_ids$/);
+    if (m) return tmdbUp ? json({ imdb_id: m[2] === '404' ? null : 'tt' + (m[1] === 'tv' ? '9' : '1') + m[2] }) : json({}, 429);
+    if (url.hostname === 'www.omdbapi.com') return json({ Response: 'True', imdbRating: url.searchParams.get('i').startsWith('tt9') ? '5.2' : '9.1', imdbVotes: '10' });
+    throw new Error('offline');   // the daily file, Cinemeta, Plex, Radarr
+  };
+  const settle = () => new Promise((r) => setTimeout(r, 60));
+  const omdbCalls = () => asked.filter((a) => a.startsWith('www.omdbapi')).length;
+  try {
+    cache.clear();
+    cfg.update({ tmdb: { apiKey: 'test' }, omdb: { apiKey: 'test' }, requests: [] });
+    const film = { id: 777, media: 'movie', title: 'Film' }, show = { id: 777, media: 'tv', title: 'Show' };
+
+    await test('ratings: a list leaves at once, and unknown titles are looked up after', async () => {
+      const list = { rows: [{ title: 'x', items: [film, show] }] };
+      const out = R.attach(list);
+      assert.ok(!('imdbRating' in out.rows[0].items[0]) && asked.length === 0);
+      await settle();
+      assert.equal(asked.filter((a) => a.includes('external_ids')).length, 2);
+      assert.equal(omdbCalls(), 0, 'a daily-limited key was used for titles nobody looked at');
+    });
+    await test('ratings: a film and a series with the same number keep their own score', async () => {
+      assert.equal((await R.lookup('movie', 777)).rating, 9.1); assert.equal((await R.lookup('tv', 777)).rating, 5.2);
+      const [a, b] = R.attach({ items: [film, show] }).items;
+      assert.equal(a.imdbRating, 9.1); assert.equal(b.imdbRating, 5.2);
+    });
+    await test('ratings: the cached list itself is never changed', async () => {
+      const list = { items: [film], rows: [{ items: [show] }] }; const was = JSON.stringify(list);
+      R.attach(list); assert.equal(JSON.stringify(list), was); assert.ok(!('imdbRating' in film));
+    });
+    await test('ratings: people, error answers and odd shapes pass through untouched', async () => {
+      const p = { id: 5, media_type: 'person', name: 'A' };
+      assert.deepStrictEqual(R.attach({ items: [p, null, 'x'], error: 'e' }), { items: [p, null, 'x'], error: 'e' });
+      assert.equal(R.attach(null), null); assert.deepStrictEqual(R.attach([{ id: 'abc', title: 'x' }]), [{ id: 'abc', title: 'x' }]);
+    });
+    await test('ratings: a title IMDb does not have says so, instead of being asked again', async () => {
+      assert.equal((await R.lookup('movie', 404)).rating, null);
+      assert.equal(R.attach({ items: [{ id: 404, media: 'movie', title: 'None' }] }).items[0].imdbRating, null);
+    });
+    await test('ratings: TMDB refusing stops the background work, and nothing wrong is kept', async () => {
+      tmdbUp = false; asked.length = 0;
+      R.attach({ items: Array.from({ length: 200 }, (_, i) => ({ id: 5000 + i, media: 'movie', title: 't' + i })) });
+      await settle();
+      assert.ok(asked.length <= 6, asked.length + ' calls after a refusal');
+      tmdbUp = true;
+      assert.equal((await R.lookup('movie', 5000)).rating, 9.1);
+    });
+    await test('ratings: somebody waiting goes before 300 titles nobody looks at', async () => {
+      asked.length = 0; slow = 15;
+      R.attach({ items: Array.from({ length: 300 }, (_, i) => ({ id: 6000 + i, media: 'movie', title: 't' + i })) });
+      await new Promise((r) => setTimeout(r, 20));
+      const n = asked.length; await R.lookup('movie', 7777);
+      assert.ok(asked.length - n < 40, 'waited behind the background list'); slow = 0; await new Promise((r) => setTimeout(r, 400));
+    });
+
+    const app = express(); app.use(express.json());
+    app.use((req, res, next) => { req.user = { username: 'u', role: 'admin' }; next(); });
+    app.use('/api/discover', (await import('../server/routes/discover.js')).default);
+    const srv = app.listen(0); await new Promise((r) => srv.once('listening', r));
+    const base = 'http://127.0.0.1:' + srv.address().port + '/api/discover/';
+    const post = (p, items) => realFetch(base + p, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ items }) }).then((r) => r.json());
+    await test('/imdb-ratings: both ways of naming a title', async () => {
+      const r = await post('imdb-ratings', [{ media: 'movie', id: 777 }, { media: 'tv', id: 777 }, { media: 'movie', id: 'x' }, null]);
+      assert.equal(r.keyed, true); assert.equal(r.ratings['movie:777'], 9.1); assert.equal(r.ratings['tv:777'], 5.2);
+      const one = await post('imdb-ratings', [{ media: 'tv', id: 777 }]);
+      assert.equal(one.ratings['777'], 5.2); assert.ok(one.urls['777']);
+    });
+    await test('/media-status: a requested film does not mark the series with its number', async () => {
+      cfg.setRequests([{ id: 'r1', status: 'pending', media: 'movie', tmdbId: 777, title: 'Film', by: 'u' }]);
+      const r = await post('media-status', [{ media: 'movie', id: 777 }, { media: 'tv', id: 777 }]);
+      assert.equal(r.statuses['movie:777'].status, 'requested'); assert.equal(r.statuses['tv:777'], undefined); assert.equal(r.keyed, true);
+      cfg.setRequests([]);
+    });
+    await test('list pages carry the scores; the saved copy does not', async () => {
+      cache.set('imdb-top:v2:movie', { source: 's', items: [film] });
+      const r = await realFetch(base + 'imdb-top?media=movie').then((x) => x.json());
+      assert.equal(r.items[0].imdbRating, 9.1);
+      assert.ok(!('imdbRating' in cache.get('imdb-top:v2:movie').items[0]));
+    });
+    srv.close(); srv.closeAllConnections?.();
+  } finally { slow = 0; globalThis.fetch = realFetch; cache.clear(); cfg.save(before); }
+}
+
 // --- report -----------------------------------------------------------------
 
 console.log('\n' + results.join('\n'));

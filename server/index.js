@@ -206,9 +206,10 @@ async function prewarm(reason) {
     ['discover/home:all-users', async () => {
       const m = await import('./recommend/engine.js');
       const engine = m.default || m;
+      const ratings = (await import('./services/ratings.js')).default;
       const users = [null, ...authSvc.listUsers().map((u) => u.username)].slice(0, 13);
       for (const userId of users) {
-        try { await engine.recommend({ userId: userId || undefined, wait: true }); }
+        try { ratings.attach(await engine.recommend({ userId: userId || undefined, wait: true })); }
         catch (e) { console.warn(`[warm] home for ${userId || 'default'} failed: ${e.message}`); }
       }
       return users.length;

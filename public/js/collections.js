@@ -303,7 +303,7 @@ export async function openCollectionRequestModal(col) {
       const failed = new Set((res.results || []).filter((x) => x.status === 'error').map((x) => String(x.id)));
       missingParts.filter((p) => !failed.has(String(p.id))).forEach((p) => {
         const st = { status: 'requested', label: 'Requested' };
-        if (window.mediaStatusCache) window.mediaStatusCache[p.id] = st;
+        if (window.mediaStatusCache) window.mediaStatusCache['movie:' + p.id] = st;
         document.querySelectorAll(`.card[data-id="${p.id}"][data-media="movie"]`).forEach((c) => window.applyCardStatus?.(c, st));
         document.dispatchEvent(new CustomEvent('ns:requested', { detail: { id: p.id, media: 'movie' } }));
       });

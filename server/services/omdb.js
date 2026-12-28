@@ -1,6 +1,6 @@
 // omdb.js — Multi-source IMDb rating resolver with automatic fallback.
-// Tier 1: OMDb API (if a valid API key is configured).
-// Tier 2: IMDb's own daily ratings file (imdbdata.js; no key needed).
+// Tier 1: IMDb's own daily ratings file (imdbdata.js; no key needed).
+// Tier 2: OMDb API (if a valid API key is configured).
 // Tier 3: Cinemeta / Stremio Open Metadata (free; misses many recent titles).
 import { load } from '../config.js';
 import { cached, TTL_DAY, TTL_HOUR } from '../lib/cache.js';
@@ -78,7 +78,13 @@ const ratingTtl = (v) => (v && v.source !== 'cinemeta' ? TTL_DAY : TTL_HOUR);
 export async function byImdbId(imdbId, media = 'movie') {
   if (!imdbId) return null;
   return cached(`rating:v2:${imdbId}`, ratingTtl, async () => {
-    // 1) Try OMDb if key configured
+    // 1) IMDb's own daily file: already in memory, and no key or daily limit
+    try {
+      const r = await imdbdata.lookup(imdbId);
+      if (r) return { rating: r.rating, votes: r.votes ? r.votes.toLocaleString('en-US') : null, imdbId, source: 'imdb' };
+    } catch { /* next source */ }
+
+    // 2) OMDb if a key is configured, for what the file does not list
     if (omdbKey()) {
       try {
         const d = await callOmdb({ i: imdbId });
@@ -89,12 +95,6 @@ export async function byImdbId(imdbId, media = 'movie') {
         }
       } catch { /* next source */ }
     }
-
-    // 2) IMDb's daily file
-    try {
-      const r = await imdbdata.lookup(imdbId);
-      if (r) return { rating: r.rating, votes: r.votes ? r.votes.toLocaleString('en-US') : null, imdbId, source: 'imdb' };
-    } catch { /* next source */ }
 
     // 3) Free Cinemeta fallback
     try {

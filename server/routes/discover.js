@@ -1,11 +1,11 @@
 import collections from '../services/collections.js';
 import { buildPersonView, pickPeople } from '../services/personview.js';
-// Discovery routes. KEY CHANGE: mini() now passes through `imdbRating` when an
-// item carries `_imdbRating` (from the IMDb chart scrape) — so those posters get
-// the IMDb badge instantly, no OMDb call. Also: /imdb-ratings batch, /brand-logos.
+// Discovery routes. Every list leaves with the IMDb scores already known
+// (ratings.attach), so a poster shows its badge from the first frame.
 import express from '../mini.js';
 import tmdb from '../services/tmdb.js';
 import omdb from '../services/omdb.js';
+import ratings from '../services/ratings.js';
 import plex from '../services/plex.js';
 import arr from '../services/arr.js';
 import boxoffice from '../services/boxoffice.js';
@@ -25,6 +25,11 @@ import { allow } from '../lib/ratelimit.js';
 const FANOUT = 8;
 
 const router = express.Router();
+const WITH_TITLES = /\/(home|rows|streaming|trending|imdb-top|ai-suggest|new|anticipated|boxoffice|boxoffice\/alltime|search|(top|person|collection|movie|tv)\/[^/]+)$/;
+router.use((req, res, next) => {
+  if (req.method === 'GET' && WITH_TITLES.test(req.path)) { const send = res.json; res.json = (o) => send(ratings.attach(o)); }
+  next();
+});
 // `?refresh=1` bypasses every cache layer and triggers the full upstream
 // fan-out, and was previously available to anyone, unlimited — a trivial way to
 // burn the TMDB quota and break discovery for every user.
@@ -136,36 +141,23 @@ router.get('/streaming', async (req, res) => {
   }
 });
 
-// batch IMDb ratings (TMDB id → imdb_id → OMDb)
-// "No IMDb id" is kept for 6 hours, not 30 days, and a failed lookup not at all:
-// one bad moment, or a title TMDB had not linked yet, hid the rating for a month.
-async function imdbIdFor(media, id) {
-  try {
-    return await cached(`imdbid:v2:${media}:${id}`, (v) => (v ? 30 * TTL_DAY : TTL_DAY / 4), async () => (await tmdb.externalIds(media, id))?.imdb_id || null);
-  } catch { return null; }
-}
-  router.post('/imdb-ratings', async (req, res) => {
-    const items = (req.body && req.body.items) || [];
-    const out = {};
-    const urls = {};
-    const limited = items.slice(0, 50);
-    for (let i = 0; i < limited.length; i += 5) {
-      const chunk = limited.slice(i, i + 5);
-      await Promise.all(chunk.map(async (it) => {
-        const media = it.media === 'tv' || it.media === 'show' ? 'tv' : 'movie';
-        const id = it.id;
-        if (!id) return;
-        try {
-          const imdbId = await imdbIdFor(media, id);
-          if (!imdbId) return;
-          urls[String(id)] = "https://www.imdb.com/title/" + imdbId + "/";
-          const o = await omdb.byImdbId(imdbId, media);
-          if (o?.rating) out[String(id)] = o.rating;
-        } catch {}
-      }));
+// IMDb ratings for posters that did not get theirs with the list (services/ratings.js).
+// Keyed 'movie:1' / 'tv:1'; the plain number is for pages opened before that.
+router.post('/imdb-ratings', async (req, res) => {
+  const out = {}, urls = {};
+  const items = Array.isArray(req.body?.items) ? req.body.items.slice(0, 50) : [];
+  await Promise.all(items.map(async (it) => {
+    const id = Number(it?.id);
+    if (!Number.isInteger(id) || id <= 0) return;
+    const r = await ratings.lookup(it.media, id).catch(() => null);
+    if (!r?.imdbId) return;
+    for (const k of [ratings.keyOf(it.media, id), String(id)]) {
+      urls[k] = 'https://www.imdb.com/title/' + r.imdbId + '/';
+      if (r.rating) out[k] = r.rating;
     }
-    res.json({ ratings: out, urls });
-  });
+  }));
+  res.json({ ratings: out, urls, keyed: true });
+});
 
 // batch media status (inLibrary ✓ vs requested ⏳)
 router.post('/media-status', async (req, res) => {
@@ -185,7 +177,8 @@ router.post('/media-status', async (req, res) => {
     const sTitles = sCat?.titles || {};
 
     const pendingRequests = (load().requests || []).filter((r) => r.status === 'pending');
-    const pendingIds = new Set(pendingRequests.map((r) => String(r.tmdbId)));
+    // By type and number: movie 777 and series 777 are different titles.
+    const pendingIds = new Set(pendingRequests.map((r) => ratings.keyOf(r.media, r.tmdbId)));
 
     const statuses = {};
     for (const item of items.slice(0, 100)) {
@@ -203,19 +196,19 @@ router.post('/media-status', async (req, res) => {
       );
 
       if (inLibrary) {
-        statuses[sId] = { status: 'in_library', label: 'In library' };
+        statuses[key] = statuses[sId] = { status: 'in_library', label: 'In library' };
       } else {
         const isMonitored = media === 'tv'
           ? (sSet.has(sId) || (titleNorm && sTitles[titleNorm]))
           : (rSet.has(sId) || (titleNorm && rTitles[titleNorm]));
-        const isPending = pendingIds.has(sId);
+        const isPending = pendingIds.has(key);
         if (isMonitored || isPending) {
-          statuses[sId] = { status: 'requested', label: 'Requested' };
+          statuses[key] = statuses[sId] = { status: 'requested', label: 'Requested' };
         }
       }
     }
 
-    res.json({ statuses });
+    res.json({ statuses, keyed: true });
   } catch (err) {
     res.status(200).json({ statuses: {}, error: err.message });
   }
@@ -646,7 +639,6 @@ router.get('/:media/:id', async (req, res) => {
 function cap(s) { return String(s).replace(/\b\w/g, (c) => c.toUpperCase()); }
 function mini(c) {
   const o = { id: c.id, media: c.media_type || (c.title ? 'movie' : (c.name ? 'tv' : 'movie')), title: c.title || c.name, year: (c.release_date || c.first_air_date || '').slice(0, 4), overview: c.overview, poster: tmdb.img(c.poster_path), backdrop: tmdb.img(c.backdrop_path, 'w1280'), rating: c.vote_average, why: c.why };
-  if (c._imdbRating != null) o.imdbRating = c._imdbRating;   // from IMDb chart scrape
   return o;
 }
 

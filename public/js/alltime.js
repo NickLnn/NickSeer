@@ -36,9 +36,9 @@ export async function renderAllTime(cardEl, from, h) {
   const seen = window.mediaStatusCache || {};
   for (const f of films) {
     if (!f.id) continue;
-    if (!f.inLibrary && seen[f.id]?.status === 'requested') f.isRequested = true;
-    if (f.inLibrary) seen[f.id] = { status: 'in_library', label: 'In library' };
-    else if (f.isRequested) seen[f.id] = { status: 'requested', label: 'Requested' };
+    if (!f.inLibrary && seen['movie:' + f.id]?.status === 'requested') f.isRequested = true;
+    if (f.inLibrary) seen['movie:' + f.id] = { status: 'in_library', label: 'In library' };
+    else if (f.isRequested) seen['movie:' + f.id] = { status: 'requested', label: 'Requested' };
   }
 
   const hero = page.querySelector('.bt-hero');
@@ -58,7 +58,7 @@ export async function renderAllTime(cardEl, from, h) {
       : f.isRequested ? el('span', { class: 'tp-asked' }, 'Requested')
         : f.id ? el('button', { class: 'pl-req', type: 'button', 'data-nav': '', 'aria-label': `Request ${f.title}`, onclick: () => h.openRequestModal({ id: f.id, media: 'movie', title: f.title, year: f.year, poster: f.poster, backdrop: f.backdrop, rating: f.rating }) }, 'Request')
           : null;
-    const imdb = window.imdbRatingFor && f.id ? window.imdbRatingFor(f.id) : null;
+    const imdb = window.imdbRatingFor && f.id ? window.imdbRatingFor(f.id, 'movie') : null;
     const name = f.id
       ? el('button', { class: 'bt-name', type: 'button', 'data-nav': '', onclick: () => h.openDetail({ id: f.id, media: 'movie', title: f.title, year: f.year, poster: f.poster, backdrop: f.backdrop, rating: f.rating, overview: f.overview }) }, f.title)
       : el('span', { class: 'bt-name' }, f.title);

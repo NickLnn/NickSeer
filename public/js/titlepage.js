@@ -228,7 +228,7 @@ export function renderTitlePage(cardEl, d, item, h, { loading = false } = {}) {
     if (!window.imdbPrefetch) return;
     const paint = () => list.forEach((m) => {
       const out = root.querySelector(`.pl-it[data-rid="${m.id}"] .pl-r`);
-      const n = window.imdbRatingFor(m.id);
+      const n = window.imdbRatingFor(m.id, m.media);
       if (!out || n === undefined) return;
       const v = n != null ? n : m.rating;
       out.textContent = v ? Number(v).toFixed(1) : '';
@@ -269,7 +269,7 @@ export function renderTitlePage(cardEl, d, item, h, { loading = false } = {}) {
 
   // ---- scores
   if (window.imdbPrefetch) {
-    const paint = () => { const n = window.imdbRatingFor(d.id); if (n != null) { imdbN.textContent = Number(n).toFixed(1); imdb.hidden = false; } };
+    const paint = () => { const n = window.imdbRatingFor(d.id, d.media); if (n != null) { imdbN.textContent = Number(n).toFixed(1); imdb.hidden = false; } };
     paint();
     window.imdbPrefetch([{ id: d.id, media: d.media }]).then(() => { if (live()) paint(); });
   }
@@ -346,8 +346,8 @@ export function renderTitlePage(cardEl, d, item, h, { loading = false } = {}) {
     const tiles = parts.map((p) => {
       // The collection answer is newer than what the posters remember.
       if (window.mediaStatusCache) {
-        if (p.inLibrary) window.mediaStatusCache[p.id] = { status: 'in_library', label: 'In library' };
-        else if (p.isPending || asked.has('movie:' + p.id)) window.mediaStatusCache[p.id] = { status: 'requested', label: 'Requested' };
+        if (p.inLibrary) window.mediaStatusCache['movie:' + p.id] = { status: 'in_library', label: 'In library' };
+        else if (p.isPending || asked.has('movie:' + p.id)) window.mediaStatusCache['movie:' + p.id] = { status: 'requested', label: 'Requested' };
       }
       const here = String(p.id) === String(d.id);
       const t = h.tile({ ...p, media: 'movie', year: p.year || 'No date yet', when: here ? `${p.year || ''} · This film`.replace(/^ · /, '') : null });

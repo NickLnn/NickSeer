@@ -7,6 +7,12 @@
 
 // Universal Media Status Prefetcher (In Library & Requested)
 window.mediaStatusCache = window.mediaStatusCache || {};
+// TMDB numbers movies and series separately, so 1399 can be a film AND a show:
+// everything remembered per title is keyed 'movie:1399' / 'tv:1399'.
+const titleKey = (media, id) => (media === 'tv' || media === 'show' ? 'tv:' : 'movie:') + id;
+const cardsOf = (media, id) => document.querySelectorAll(`.card[data-id="${id}"][data-media="${media === 'tv' || media === 'show' ? 'tv' : 'movie'}"]`);
+// The answer for one title. A server from before this change (not `keyed`) sends plain numbers.
+const statusFrom = (data, media, id) => data.statuses[data.keyed ? titleKey(media, id) : id];
 const statusPrefetchQueue = new Map();
 let statusPrefetchTimer = null;
 
@@ -39,13 +45,14 @@ function statusHeaders() {
 // Library / request status for items that are not poster cards (the slideshow).
 // Resolves true when the cache gained at least one of them.
 async function loadStatuses(items) {
-  const need = (items || []).filter((it) => it && it.id && !window.mediaStatusCache[it.id]).map((it) => ({ id: it.id, media: it.media === 'show' ? 'tv' : (it.media || 'movie') }));
+  const need = (items || []).filter((it) => it && it.id && !window.mediaStatusCache[titleKey(it.media, it.id)]).map((it) => ({ id: it.id, media: it.media === 'show' ? 'tv' : (it.media || 'movie') }));
   if (!need.length) return false;
   try {
     const data = await fetch('/api/discover/media-status', { method: 'POST', headers: statusHeaders(), body: JSON.stringify({ items: need }) }).then((r) => r.json());
     if (!data || !data.statuses) return false;
-    Object.assign(window.mediaStatusCache, data.statuses);
-    return need.some((n) => data.statuses[n.id]);
+    let got = false;
+    for (const n of need) { const st = statusFrom(data, n.media, n.id); if (st) { window.mediaStatusCache[titleKey(n.media, n.id)] = st; got = true; } }
+    return got;
   } catch { return false; }
 }
 
@@ -57,11 +64,12 @@ window.statusObserver = new IntersectionObserver((entries) => {
       const id = cardEl.dataset.id;
       const media = cardEl.dataset.media;
       if (id && media) {
-        if (window.mediaStatusCache[id]) {
-          applyCardStatus(cardEl, window.mediaStatusCache[id]);
+        const key = titleKey(media, id);
+        if (window.mediaStatusCache[key]) {
+          applyCardStatus(cardEl, window.mediaStatusCache[key]);
           window.statusObserver.unobserve(cardEl);
         } else {
-          statusPrefetchQueue.set(id, { id, media, cardEl });
+          statusPrefetchQueue.set(key, { id, media });
           needsFetch = true;
           window.statusObserver.unobserve(cardEl);
         }
@@ -71,12 +79,12 @@ window.statusObserver = new IntersectionObserver((entries) => {
 
   if (needsFetch && !statusPrefetchTimer) {
     statusPrefetchTimer = setTimeout(() => {
-      const itemsWithCards = Array.from(statusPrefetchQueue.values());
+      const all = Array.from(statusPrefetchQueue.values());
       statusPrefetchQueue.clear();
       statusPrefetchTimer = null;
-      if (!itemsWithCards.length) return;
-
-      const payload = itemsWithCards.slice(0, 50).map(({ id, media }) => ({ id, media }));
+      // In groups of 50; the rest used to be dropped and never asked again.
+      for (let i = 0; i < all.length; i += 50) {
+      const payload = all.slice(i, i + 50);
       fetch('/api/discover/media-status', {
         method: 'POST',
         // The token was missing here: with login enabled the server answered
@@ -88,15 +96,16 @@ window.statusObserver = new IntersectionObserver((entries) => {
       .then((r) => r.json())
       .then((data) => {
         if (data && data.statuses) {
-          Object.assign(window.mediaStatusCache, data.statuses);
-          itemsWithCards.forEach(({ id, cardEl }) => {
-            if (data.statuses[id]) {
-              applyCardStatus(cardEl, data.statuses[id]);
-            }
+          payload.forEach(({ id, media }) => {
+            const st = statusFrom(data, media, id);
+            if (!st) return;
+            window.mediaStatusCache[titleKey(media, id)] = st;
+            cardsOf(media, id).forEach((c) => applyCardStatus(c, st));   // every row that shows it
           });
         }
       })
       .catch(() => {});
+      }
     }, 150);
   }
 }, { rootMargin: '350px' });
@@ -606,7 +615,7 @@ async function afterAuth() {
 
 function getInitialView() {
   const hash = (location.hash || '').replace(/^#\/?/, '').toLowerCase().trim();
-  const validViews = ['home', 'movies', 'shows', 'streaming', 'new', 'boxoffice', 'coming', 'status', 'info', 'live', 'requests'];
+  const validViews = ['home', 'movies', 'shows', 'ai', 'streaming', 'new', 'boxoffice', 'coming', 'status', 'info', 'live', 'requests'];
   if (hash && validViews.includes(hash)) return hash;
   
   try {
@@ -625,7 +634,10 @@ document.getElementById('refreshBtn')?.addEventListener('click', async () => {
   if (document.querySelector('#settings .su, #login:not(.hidden) .lg, .fv')) return;
   const btn = document.getElementById('refreshBtn'); btn.classList.add('spinning');
   try { await api('/api/settings/refresh', { method: 'POST' }); } catch { /* ignore */ }
-  rowsCache = null; await showView(currentView, true); toast('Refreshed from source', 'ok');
+  rowsCache = null;
+  // Searching: refresh the search, never replace it with the page behind it.
+  if (search.value.trim()) await runSearch(search.value.trim()); else await showView(currentView, true);
+  toast('Refreshed from source', 'ok');
   setTimeout(() => btn.classList.remove('spinning'), 600);
 });
 
@@ -792,6 +804,8 @@ async function showView(view, force = false) {
     app.classList.remove('view-enter'); void app.offsetWidth; app.classList.add('view-enter');
   }
   currentView = view;
+  // Another tab was opened: the old search text no longer describes the page.
+  if (search.value) { search.value = ''; shownQuery = null; search.parentElement.querySelector('.search-clear')?.style.setProperty('display', 'none'); }
   stopSlideshow();
   let route = '';
   if (view === 'home') route = '/api/discover/library';
@@ -854,7 +868,7 @@ async function showView(view, force = false) {
 
 window.addEventListener('hashchange', () => {
   const currentHash = (location.hash || '').replace(/^#\/?/, '').toLowerCase().trim();
-  const validViews = ['home', 'movies', 'shows', 'streaming', 'new', 'boxoffice', 'coming', 'status', 'info', 'live', 'requests'];
+  const validViews = ['home', 'movies', 'shows', 'ai', 'streaming', 'new', 'boxoffice', 'coming', 'status', 'info', 'live', 'requests'];
   if (currentHash && validViews.includes(currentHash) && currentHash !== currentView) {
     showView(currentHash, false);
   }
@@ -1283,13 +1297,13 @@ async function renderBoxOffice(force, seq) {
   focusFirstCard();
 }
 function boxOfficeCard(it, rank) {
-      const c = el('div', { class: 'card', tabindex: '0', 'data-nav': '' });
+      const c = el('div', { class: 'card', tabindex: '0', 'data-nav': '', role: 'button', 'aria-label': [it.title, it.year].filter(Boolean).join(', ') });
     if (it.id) {
       c.dataset.id = it.id;
       c.dataset.media = 'movie';
       if (window.imdbObserver) window.imdbObserver.observe(c);
-      if (window.mediaStatusCache && window.mediaStatusCache[it.id]) {
-        applyCardStatus(c, window.mediaStatusCache[it.id]);
+      if (window.mediaStatusCache && window.mediaStatusCache[titleKey('movie', it.id)]) {
+        applyCardStatus(c, window.mediaStatusCache[titleKey('movie', it.id)]);
       } else if (window.statusObserver) {
         window.statusObserver.observe(c);
       }
@@ -1333,17 +1347,18 @@ async function runSearch(q) {
   const seq = ++currentViewSeq;
   shownQuery = null;
   stopSlideshow(); app.innerHTML = skeleton();
-  const found = await api('/api/discover/search?people=1&q=' + encodeURIComponent(q));
+  const found = await api('/api/discover/search?people=1&q=' + encodeURIComponent(q)).catch((e) => ({ error: e.message }));
   // A newer search (or the box being cleared) superseded this one.
   if (seq !== currentViewSeq || search.value.trim() !== q) return false;
   app.innerHTML = '';
   shownQuery = q;
   // A server not restarted since the update still answers with a plain list.
   const results = Array.isArray(found) ? found : (found?.titles || []), people = found?.people || [];
+  if (found?.error && !results.length) { app.appendChild(errorState('Search is not available right now', found.error, () => runSearch(q))); return false; }
   if (!results.length && !people.length) { app.appendChild(emptyState('No results for "' + q + '"', 'Try another title, actor or director.')); return false; }
   const wrap = el('div', { class: 'search-results-wrap' });
   wrap.appendChild(el('div', { class: 'search-results-head' }, [
-    el('div', { class: 'row-title' }, `Results for "${escHTML(q)}"`),
+    el('div', { class: 'row-title' }, `Results for "${q}"`),
     el('div', { class: 'row-sub' }, [results.length ? `${results.length} title${results.length === 1 ? '' : 's'}` : '', people.length ? `${people.length} ${people.length === 1 ? 'person' : 'people'}` : ''].filter(Boolean).join(' · ') + ' found')
   ]));
   if (people.length) {
@@ -1464,8 +1479,8 @@ function heroSlideshow(items) {
     ]));
     if (it.overview) content.appendChild(el('p', { class: 'hero-overview' }, it.overview));
     let heroReqBtn = el('button', { class: 'btn btn-accent', 'data-nav': '', onclick: () => openRequestModal(it) }, 'Request');
-    if (window.mediaStatusCache && window.mediaStatusCache[it.id]) {
-      const st = window.mediaStatusCache[it.id];
+    if (window.mediaStatusCache && window.mediaStatusCache[titleKey(it.media, it.id)]) {
+      const st = window.mediaStatusCache[titleKey(it.media, it.id)];
       if (st.status === 'in_library') {
         heroReqBtn = el('button', { class: 'btn btn-owned', 'data-nav': '', disabled: true, style: 'opacity:0.8;cursor:default;background:rgba(53,208,127,.18);color:#35d07f;border:1px solid rgba(53,208,127,.4)' }, '✔  In Library');
       } else if (st.status === 'requested') {
@@ -1581,14 +1596,14 @@ function bindCardActivate(cardEl, onActivate, onPress) {
 
 function rowSub(text) { return el('div', { class: 'row-sub', style: 'padding:0 40px 4px' }, text); }
 function card(item, rank) {
-      const c = el('div', { class: 'card', tabindex: '0', 'data-nav': '' });
+      const c = el('div', { class: 'card', tabindex: '0', 'data-nav': '', role: 'button', 'aria-label': [item.title, item.year].filter(Boolean).join(', ') });
     if (item.id) {
       const media = item.media === 'tv' || item.media === 'show' || item.first_air_date ? 'tv' : 'movie';
       c.dataset.id = item.id;
       c.dataset.media = media;
       if (window.imdbObserver) window.imdbObserver.observe(c);
-      if (window.mediaStatusCache && window.mediaStatusCache[item.id]) {
-        applyCardStatus(c, window.mediaStatusCache[item.id]);
+      if (window.mediaStatusCache && window.mediaStatusCache[titleKey(media, item.id)]) {
+        applyCardStatus(c, window.mediaStatusCache[titleKey(media, item.id)]);
       } else if (window.statusObserver) {
         window.statusObserver.observe(c);
       }
@@ -1610,6 +1625,7 @@ function card(item, rank) {
   if (rank) c.appendChild(el('div', { class: 'card-rank' }, String(rank)));
   // Why it is suggested is on the title page; on the poster it covered the rating.
   c.appendChild(el('div', { class: 'card-info' }, [el('div', { class: 'card-name' }, item.title), el('div', { class: 'card-year' }, item.year || '')]));
+  if (item.id && window.imdbPaintNow) window.imdbPaintNow(c, item);
   return c;
 }
 function downloadRow(name, percent, timeLeft) {
@@ -1800,11 +1816,11 @@ export async function openDetail(item) {
   // Sync status with client cache and existing cards
   if (window.mediaStatusCache) {
     if (d.inLibrary) {
-      window.mediaStatusCache[d.id] = { status: 'in_library', label: 'In library' };
-      document.querySelectorAll(`.card[data-id="${d.id}"]`).forEach((c) => applyCardStatus(c, { status: 'in_library', label: 'In library' }));
+      window.mediaStatusCache[titleKey(media, d.id)] = { status: 'in_library', label: 'In library' };
+      cardsOf(media, d.id).forEach((c) => applyCardStatus(c, { status: 'in_library', label: 'In library' }));
     } else if (d.isRequested) {
-      window.mediaStatusCache[d.id] = { status: 'requested', label: 'Requested' };
-      document.querySelectorAll(`.card[data-id="${d.id}"]`).forEach((c) => applyCardStatus(c, { status: 'requested', label: 'Requested' }));
+      window.mediaStatusCache[titleKey(media, d.id)] = { status: 'requested', label: 'Requested' };
+      cardsOf(media, d.id).forEach((c) => applyCardStatus(c, { status: 'requested', label: 'Requested' }));
     }
   }
 
@@ -2148,7 +2164,7 @@ const PL_CHECK = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" st
 // "Requested" and the Request button shows is decided in CSS from the card's
 // status, because that can arrive (or change, after a request) later.
 function personTile(m) {
-  if (m.owned && !window.mediaStatusCache[m.id]) window.mediaStatusCache[m.id] = { status: 'in_library', label: 'In library' };
+  if (m.owned && !window.mediaStatusCache[titleKey(m.media, m.id)]) window.mediaStatusCache[titleKey(m.media, m.id)] = { status: 'in_library', label: 'In library' };
   const role = String(m.role || m.job || m.character || '').replace(/^as /, '');
   const eps = m.media === 'tv' && m.episodes > 1 ? `${m.episodes} episodes` : '';
   const sub = [m.when || m.year, role, eps].filter(Boolean).join(', ');
@@ -2167,7 +2183,7 @@ function personTile(m) {
 // The score a title is sorted by: IMDb when it is known (that is the number
 // shown), TMDB's otherwise. null = unrated, always sorted last.
 function filmScore(f) {
-  const imdb = window.imdbRatingFor ? window.imdbRatingFor(f.id) : null;
+  const imdb = window.imdbRatingFor ? window.imdbRatingFor(f.id, f.media) : null;
   if (imdb != null) return Number(imdb);
   return f.rating ? Number(f.rating) : null;
 }
@@ -2279,7 +2295,7 @@ async function openPerson(person) {
     for (const m of t.list) {
       const out = tiles.get(m)?.querySelector('.pl-r');
       if (!out) continue;
-      const imdb = window.imdbRatingFor ? window.imdbRatingFor(m.id) : null;
+      const imdb = window.imdbRatingFor ? window.imdbRatingFor(m.id, m.media) : null;
       const n = imdb != null ? imdb : (imdb === null ? m.rating : null);
       out.textContent = n ? Number(n).toFixed(1) : '';
       out.title = n ? (imdb != null ? 'IMDb rating' : 'TMDB rating') : '';
@@ -2310,7 +2326,7 @@ async function openPerson(person) {
     const rated = t.list.filter((f) => f.date && f.date <= today);
     if (!window.imdbPrefetch || !rated.length) { note.textContent = ''; return; }
     const byScore = t.sort && (state.sort === 'top' || state.sort === 'low');
-    const waiting = rated.some((f) => window.imdbRatingFor(f.id) === undefined);
+    const waiting = rated.some((f) => window.imdbRatingFor(f.id, f.media) === undefined);
     note.textContent = byScore && waiting ? 'Loading ratings…' : '';
     if (!waiting) return;
     const tick = setInterval(() => { if (live() && mine === turn) rate(t); }, 500);
@@ -2505,9 +2521,9 @@ async function openRequestModal(item) {
       const statusType = r.code === 'exists' ? 'in_library' : 'requested';
       const labelText = r.code === 'exists' ? 'In library' : 'Requested';
       if (window.mediaStatusCache) {
-        window.mediaStatusCache[payload.tmdbId] = { status: statusType, label: labelText };
+        window.mediaStatusCache[titleKey(media, payload.tmdbId)] = { status: statusType, label: labelText };
       }
-      document.querySelectorAll(`.card[data-id="${payload.tmdbId}"]`).forEach((c) => {
+      cardsOf(media, payload.tmdbId).forEach((c) => {
         applyCardStatus(c, { status: statusType, label: labelText });
       });
       if (r.ok) document.dispatchEvent(new CustomEvent('ns:requested', { detail: { id: payload.tmdbId, media } }));
@@ -2592,7 +2608,7 @@ function railWithArrows(scrollEl) {
 function isTop(title) { return /· Top 10$/.test(title || '') || /Top 250/.test(title || ''); }
 function cap(s) { return s.charAt(0).toUpperCase() + s.slice(1); }
 function normalize(c, media) {
-  return { id: c.id, media: media || c.media || c.media_type || (c.title ? 'movie' : 'tv'), title: c.title || c.name, year: c.year || (c.release_date || c.first_air_date || '').slice(0, 4), overview: c.overview, poster: c.poster || (c.poster_path ? `https://image.tmdb.org/t/p/w500${c.poster_path}` : null), backdrop: c.backdrop || (c.backdrop_path ? `https://image.tmdb.org/t/p/w1280${c.backdrop_path}` : null), rating: c.rating || c.vote_average, why: c.why };
+  return { id: c.id, media: media || c.media || c.media_type || (c.title ? 'movie' : 'tv'), title: c.title || c.name, year: c.year || (c.release_date || c.first_air_date || '').slice(0, 4), overview: c.overview, poster: c.poster || (c.poster_path ? `https://image.tmdb.org/t/p/w500${c.poster_path}` : null), backdrop: c.backdrop || (c.backdrop_path ? `https://image.tmdb.org/t/p/w1280${c.backdrop_path}` : null), rating: c.rating || c.vote_average, imdbRating: c.imdbRating, why: c.why };
 }
 function setAmbient(url) {
   if (!url) return;
