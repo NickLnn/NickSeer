@@ -242,8 +242,9 @@ function finderBar(host) {
     if (d.failed) say(d.understood ? 'The AI did not answer, so NickSeer searched with the words it knows.' : 'The AI did not answer, and NickSeer did not find a genre, a length or a title in your words. Try a quick pick, or “a comedy under two hours”.');
     else if (!d.understood && got.q && !d.ask) say('Try a genre, a length, an actor or a title you like. For example “a comedy under two hours”.');
     if (d.marksFailed) say('Plex did not say what you have watched, so some of these may not be new to you.');
-    if (!items.length && (d.understood || got.pick)) say(d.hiddenSeen ? 'You have already seen everything that fits.' : 'Nothing fits all of that. Take one filter off.', d.hiddenSeen && d.spec ? 'Show what I have seen' : '', () => again({ ...d.spec, seen: 'yes' }));
+    if (!items.length && (d.understood || got.pick)) say(d.hiddenSeen ? 'You have already seen everything that fits.' : d.unmatched?.length ? `Nothing found about “${d.unmatched.join('” and “').toLowerCase()}”. Try another word for it.` : 'Nothing fits all of that. Take one filter off.', d.hiddenSeen && d.spec ? 'Show what I have seen' : '', () => again({ ...d.spec, seen: 'yes' }));
     if (!items.length) return;
+    if (d.partly != null) say(d.partly ? `Only ${d.partly === 1 ? 'the first one has' : `the first ${d.partly} have`} everything you asked for. The others have part of it.` : 'Nothing has everything you asked for. These have part of it.');
     if (d.unmatched?.length) say(`Nothing here matches “${d.unmatched.join('” or “').toLowerCase()}”. These fit the rest.`);
     const grid = make('div', { className: 'ais-grid' });
     items.forEach((it) => grid.appendChild(tile(it))); box.append(grid);

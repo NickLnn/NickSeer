@@ -1466,12 +1466,17 @@ function heroSlideshow(items) {
   const posterSize = (window.devicePixelRatio || 1) * (window.innerWidth || 400) <= 800 ? 'w780' : 'original';
   const srcOf = (i) => {
     const it = items[i]; if (!it) return null;
-    if (portrait && it.poster) return tmdbSized(it.poster, posterSize);
+    if (portrait && it.poster) return tmdbSized(art[titleKey(it.media, it.id)]?.poster || it.poster, posterSize);
     return it.backdrop ? tmdbSized(it.backdrop, heroSize) : null;
   };
   const loadSlide = (i) => { const sl = slides[i]; const src = srcOf(i); if (sl && src && !sl.dataset.src) { sl.dataset.src = src; sl.style.backgroundImage = `url(${src})`; } };
   const unloadFar = (cur) => slides.forEach((sl, i) => { const d = (i - cur + items.length) % items.length; if (d > 1 && d < items.length - 1 && sl.dataset.src) { sl.style.backgroundImage = ''; delete sl.dataset.src; } });
   slides.forEach((s) => node.appendChild(s));
+  // Phones, new design: no buttons, a tap anywhere opens the title. The poster has
+  // no writing on it and the title is its own logo, so the name is there once.
+  const tap = portrait && document.documentElement.classList.contains('ns-look') && matchMedia('(max-width: 600px)').matches;
+  let art = {}, artKnown = !tap, swiped = 0;
+  if (tap) { node.classList.add('hero-tap'); node.dataset.bgFixed = '1'; }
   const content = el('div', { class: 'hero-content' });
   const dots = el('div', { class: 'hero-dots' });
   const dotEls = items.map((_, i) => { const d = el('span', { class: 'hero-dot' + (i === 0 ? ' on' : ''), 'data-nav': '', tabindex: '0' }); d.addEventListener('click', () => go(i)); return d; });
@@ -1479,14 +1484,16 @@ function heroSlideshow(items) {
   let idx = 0;
   const paint = () => {
     const it = items[idx]; setAmbient(it.backdrop); content.innerHTML = '';
-    content.appendChild(el('h1', { class: 'hero-title' }, it.title));
+    content.appendChild(tap ? heroName(it, artKnown ? art[titleKey(it.media, it.id)] : null, artKnown) : el('h1', { class: 'hero-title' }, it.title));
+    const known = tap && window.mediaStatusCache?.[titleKey(it.media, it.id)];
     content.appendChild(el('div', { class: 'hero-meta' }, [
       it.year ? el('span', {}, it.year) : null,
       it.rating ? el('span', { class: 'tmdb-star-val', style: 'color:var(--gold)' }, stars(it.rating)) : null,
       window.renderImdbInlineBadge ? window.renderImdbInlineBadge(it.imdbRating, it.imdbUrl, it.imdbVotes, it.id, it.media || 'movie', it.title, it.year) : null,
       it.weekend ? el('span', { class: 'vpn-pill' }, it.weekend + ' weekend') : null,
       it.total ? el('span', { class: 'chip' }, `${it.total} ${it.totalKind === 'worldwide' ? 'worldwide' : ''}`) : null,
-      el('span', { class: 'chip' }, it.media === 'tv' ? 'TV' : 'Movie')
+      el('span', { class: 'chip' }, it.media === 'tv' ? 'TV' : 'Movie'),
+      known?.status === 'in_library' ? el('span', { class: 'hero-have' }, 'In library') : known?.status === 'requested' ? el('span', { class: 'hero-asked' }, 'Requested') : null
     ]));
     if (it.overview) content.appendChild(el('p', { class: 'hero-overview' }, it.overview));
     let heroReqBtn = el('button', { class: 'btn btn-accent', 'data-nav': '', onclick: () => openRequestModal(it) }, 'Request');
@@ -1507,8 +1514,8 @@ function heroSlideshow(items) {
     // Phones: dots in the flow above the buttons (see above). Desktop: they
     // join the arrows bottom-right as one control (‹ • • • ›) — see below.
     if (narrow) content.appendChild(dots);
-    content.appendChild(el('div', { class: 'hero-actions' }, [el('button', { class: 'btn btn-primary', 'data-nav': '', onclick: () => openDetail(it), onpointerdown: () => prefetchDetail(it) }, 'Trailer & Details'), heroReqBtn]));
-    loadSlide(idx); loadSlide((idx + 1) % items.length); unloadFar(idx);
+    if (!tap) content.appendChild(el('div', { class: 'hero-actions' }, [el('button', { class: 'btn btn-primary', 'data-nav': '', onclick: () => openDetail(it), onpointerdown: () => prefetchDetail(it) }, 'Trailer & Details'), heroReqBtn]));
+    if (artKnown) { loadSlide(idx); loadSlide((idx + 1) % items.length); unloadFar(idx); }
     // fixes.js pins an inline `opacity: 1` on whichever slide it first sees.
     // That slide then stayed visible underneath every other one whenever its
     // image was loaded, showing through the faded edges of the slide on top.
@@ -1528,14 +1535,48 @@ function heroSlideshow(items) {
   node.addEventListener('touchend', (e) => {
     const t = e.changedTouches[0]; if (!t || !st) return;
     const dx = t.clientX - sx, dy = t.clientY - sy; st = 0;
-    if (Math.abs(dx) >= 45 && Math.abs(dx) > Math.abs(dy) * 1.4) (dx < 0 ? next : prev)();
+    if (Math.abs(dx) >= 45 && Math.abs(dx) > Math.abs(dy) * 1.4) { swiped = Date.now(); (dx < 0 ? next : prev)(); }
   }, { passive: true });
+  if (tap) {
+    const other = (e) => e.target.closest('.hero-dots, a');
+    node.addEventListener('pointerdown', (e) => { if (!other(e)) prefetchDetail(items[idx]); }, { passive: true });
+    node.addEventListener('click', (e) => { if (!other(e) && Date.now() - swiped > 400) openDetail(items[idx]); });
+    // Usually known already on the server. Never wait long for it: after that the
+    // normal poster shows, and what comes later is for the next slides.
+    const show = (got) => { if (artKnown) { if (got) for (const k of Object.keys(got)) if (titleKey(items[idx].media, items[idx].id) !== k) art[k] = got[k]; return; } if (got) art = got; artKnown = true; paint(); };
+    api('/api/discover/hero-art?ids=' + items.map((it) => titleKey(it.media, it.id)).join(',')).then((d) => show(d?.art || {})).catch(() => show(null));
+    setTimeout(() => show(null), 1200);
+  }
   paint(); restart();
   // The slide's Request button used to show "+ Request" for a title that was
   // already requested or in the library until its sheet had been opened. Ask
   // for all slides up front and repaint the one on screen when it is known.
   loadStatuses(items).then((got) => { if (got && node.isConnected) paint(); });
   return node;
+}
+// The title on a phone slide: its logo when there is one, else its name.
+function heroName(it, a, known) {
+  const b = el('button', { class: 'hero-open', type: 'button' }, it.title), h = el('h1', { class: 'hero-title' }, [b]);
+  if (!known) { h.style.visibility = 'hidden'; return h; }
+  if (!a?.logo) return h;
+  const img = new Image(); img.crossOrigin = 'anonymous'; img.alt = '';
+  const w = Math.round(Math.min(290, 96 * a.ratio)); img.width = w; img.height = Math.round(w / a.ratio);
+  img.onload = () => { const tone = logoTone(img); if (!tone) { h.classList.remove('hero-logo'); img.remove(); } else if (tone === 'dark') img.classList.add('to-white'); img.classList.add('in'); };
+  img.onerror = () => { h.classList.remove('hero-logo'); img.remove(); };
+  h.classList.add('hero-logo'); b.prepend(img); img.src = a.logo;
+  return h;
+}
+// A dark logo cannot be read on the dark part of the picture: those turn white,
+// unless that would leave one solid block. Then the plain name is used.
+function logoTone(img) {
+  try {
+    const c = document.createElement('canvas'); c.width = 80; c.height = Math.max(8, Math.round(80 * img.naturalHeight / img.naturalWidth));
+    const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(img, 0, 0, c.width, c.height);
+    const d = x.getImageData(0, 0, c.width, c.height).data; let sum = 0, on = 0;
+    for (let i = 0; i < d.length; i += 4) { const o = d[i + 3] / 255; sum += o * Math.max(d[i], d[i + 1], d[i + 2]); on += o; }
+    if (!on) return '';
+    return sum / on >= 150 ? 'ok' : on / (d.length / 4) < 0.6 ? 'dark' : '';
+  } catch { return ''; }
 }
 function stopSlideshow() { if (slideTimer) { clearInterval(slideTimer); slideTimer = null; } }
 // Row with optional streaming brand logo before the title.

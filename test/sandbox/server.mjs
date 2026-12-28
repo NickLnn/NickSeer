@@ -664,6 +664,17 @@ function api(pathname, url, body, req) {
     return { titles: hits, people: folk.filter((p) => p.name.toLowerCase().includes(q)) };
   }
 
+  // Phone slideshow: real pictures with --real-art, else none (the normal poster).
+  if (pathname === '/api/discover/hero-art') return (async () => {
+    const art = {};
+    if (realTmdb) for (const k of String(url.searchParams.get('ids') || '').split(',')) {
+      const it = byId.get(k.split(':')[1]), hit = it && ((await realTmdb.search(it.title, k.split(':')[0])).results || [])[0];
+      const d = hit && await realTmdb.images(k.split(':')[0], hit.id).catch(() => null), p = d?.posters?.find((x) => !x.iso_639_1 && x.vote_count >= 1), l = d?.logos?.find((x) => x.iso_639_1 === 'en' && x.file_path.endsWith('.png'));
+      if (p) art[k] = { poster: realTmdb.img(p.file_path, 'original'), logo: l ? realTmdb.img(l.file_path) : null, ratio: l ? l.aspect_ratio : null };
+    }
+    return { art };
+  })();
+
   if (pathname === '/api/discover/media-status') {
     const statuses = {};
     for (const it of body?.items || []) {

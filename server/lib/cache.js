@@ -116,6 +116,7 @@ const PERSIST_PREFIXES = [
   'rating:',          // OMDb ratings
   'movie:financials:',
   'brand-logos',
+  'heroart:',         // clean poster + title logo for the phone slideshow
   'public:trending-wallpaper:'
 ];
 

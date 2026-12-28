@@ -1435,26 +1435,67 @@ await test('malformed tokens are rejected without throwing', () => {
           assert.equal((await A.understand('any film or series for a rainy night, under two hours')).spec.media, '');
         } finally { [tmdb.discover, tmdb.brief] = was; cache.clear(); }
       });
-      await test('find: an actor and subjects: what has them all comes first, even when seen', async () => {
+      await test('find: an actor and subjects: only what is about them, all of it first, even when seen', async () => {
         const was = { ...tmdb }, set = (o) => { for (const k of Object.keys(o)) tmdb[k] = o[k]; }; cache.clear();
         const credit = (id, o) => film(id, { media_type: 'movie', character: 'Him', ...o }), info = { 2: 'A boy boards a magic train.', 4: 'Two rivals meet at Christmas.', 5: 'Training camp.' };
-        set({ search: async (t, kind) => ({ results: kind === 'person' ? [{ id: 31, name: 'Tom Hanks' }] : kind === 'keyword' ? [{ id: t === 'christmas' ? 900 : 901, name: t.includes(' ') ? 'other' : t }] : [] }),
+        set({ search: async (t, kind) => ({ results: kind === 'person' ? [{ id: 31, name: 'Tom Hanks' }] : kind === 'keyword' ? [{ id: t === 'christmas' ? 900 : 901, name: t.includes(' ') || t === 'volcano' ? 'other' : t }] : [] }),
           person: async () => ({ combined_credits: { cast: [1, 2, 4, 5, 6].map((id) => credit(id, { overview: info[id] || '' })), crew: [] } }),
-          discover: async (m, p) => ({ results: p.with_people && p.with_keywords === 900 ? [film(2)] : [] }) });
+          brief: async (m, id) => ({ ...film(Number(id), { overview: info[id] || '' }), genres: [{ id: 35 }], runtime: 100, keywords: { keywords: Number(id) === 2 ? [{ id: 900, name: 'christmas' }] : [] } }),
+          discover: async (m, p) => ({ results: p.with_people && p.with_keywords === '900' ? [film(2)] : [] }) });
         try {
           const r = await F.find('ann', { media: 'movie', people: ['tom hanks'], words: ['christmas', 'train'] });
-          assert.equal(r.items[0].id, 2); assert.match(r.items[0].why, /^With Tom Hanks, christmas and train · 1 h 40 min · You have seen it$/);
-          assert.equal(r.items[1].id, 4); assert.match(r.items[1].why, /^With Tom Hanks, christmas ·/); assert.equal(r.unmatched, undefined);
-          assert.equal(r.items.find((x) => x.id === 5).why, 'With Tom Hanks · 1 h 40 min', '"training" is not a train');
-          assert.ok(!r.items.some((x) => x.id === 1), 'not interested still stays out');
-          assert.deepEqual((await F.find('ann', { people: ['tom hanks'], words: ['volcano'] })).unmatched, ['volcano']);
+          assert.equal(r.items[0].id, 2); assert.match(r.items[0].why, /^With Tom Hanks, Christmas and Train · 1 h 40 min · You have seen it$/);
+          assert.equal(r.items[1].id, 4); assert.match(r.items[1].why, /^With Tom Hanks, Christmas ·/); assert.equal(r.unmatched, undefined);
+          assert.equal(r.partly, 1, 'the page says only the first has it all');
+          assert.deepEqual(ids(r), [2, 4], '"training" is not a train, and what matches nothing stays out');
+          const v = await F.find('ann', { people: ['tom hanks'], words: ['volcano'] }); assert.deepEqual(v.unmatched, ['Volcano']); assert.ok(v.items.length, 'his other films, and the page says so');
           useAi({ provider: 'ollama' }); reply = '{"people":["Tom Hanks"],"words":["christmas"],"ask":"From the 90s?"}';
           assert.equal((await A.understand('that jolly tom hanks christmas thing')).ask, '');
           reply = '{"people":["Tom Hanks"]}';
           assert.deepEqual((await A.understand('a movie with Tom Hanks on a ship, not too long please')).spec.words, ['ship'], 'a subject the model left out');
           assert.deepEqual((await A.understand('good movies with Tom Hanks for tonight')).spec.words, []);
-          assert.equal((await F.find('ann', { people: ['tom hanks'], words: ['christmas train'] })).items[0].id, 2, 'two subjects written as one');
+          assert.equal((await F.find('ann', { people: ['tom hanks'], words: ['christmas', 'train'] })).items[0].id, 2);
         } finally { set(was); cache.clear(); }
+      });
+      await test('find: "world war 2" is that war only, not another one or any war film', async () => {
+        const was = { ...tmdb }, set = (o) => { for (const k of Object.keys(o)) tmdb[k] = o[k]; }; cache.clear();
+        const KW = { 'world war two in britain': 11, 'world war ii': 12, 'world war i': 13, christmas: 14, vampire: 15 }, has = { 21: [12], 22: [13], 23: [], 24: [14], 25: [14], 26: [15], 27: [12] };
+        const text = { 21: 'Soldiers in 1944.', 22: 'A horse in World War I.', 23: 'A medieval king goes to war.', 24: 'A man alone on an island.', 25: 'A boy saves Christmas.', 26: 'Two vampires in love.', 27: 'A secret love in Paris.' };
+        const t = (id) => film(id, { genre_ids: [22, 23, 21].includes(id) ? [10752, 18] : [18], overview: text[id], vote_average: id === 24 ? 8.9 : 7.5 }), asked = [];
+        set({ search: async (q, kind) => ({ results: kind === 'keyword' ? Object.entries(KW).filter(([n]) => n.startsWith(q.split(' ')[0])).map(([name, id]) => ({ id, name })) : [] }),
+          brief: async (m, id) => ({ ...t(Number(id)), genres: t(Number(id)).genre_ids.map((g) => ({ id: g })), runtime: 100, keywords: { keywords: has[id].map((k) => ({ id: k, name: Object.keys(KW).find((n) => KW[n] === k) })) } }),
+          // A search service that is wrong about some: every title comes back whatever is asked.
+          discover: async (m, p) => { asked.push(p.with_keywords); return { results: m === 'movie' ? Object.keys(has).map((id) => t(Number(id))) : [] }; } });
+        try {
+          useAi({ provider: 'ollama' }); reply = '{"media":"movie","genres":["war","history"]}'; sent = [];
+          for (const q of ['world war 2 movies', 'WW2 movies', 'movies about the second world war', 'Ταινίες για τον δεύτερο παγκόσμιο πόλεμο']) {
+            const { spec } = await A.understand(q); assert.deepEqual([spec.words, spec.genres, spec.media], [['World War II'], [], 'movie'], q);
+          }
+          assert.equal(sent.length, 1, 'plain English needs no AI for this');
+          const r = await F.find('ben', (await A.understand('world war 2 movies')).spec);
+          assert.deepEqual(ids(r), [21, 27]); assert.equal(r.items[0].id, 21, 'the war film before a love story in that time'); assert.ok(asked.every((k) => k === '12'), 'TMDB is asked for that exact subject');
+          assert.match(r.items[0].why, /^World War II · /);
+          assert.deepEqual(ids(await F.find('ben', (await A.understand('movies about world war 1')).spec)), [22]);
+          const x = await F.find('ben', (await A.understand('christmas movies')).spec); assert.deepEqual(x.items.map((i) => i.id), [25, 24], 'about Christmas before a better rated film with a Christmas in it');
+          reply = '{"media":"movie","genres":["horror","fantasy"]}';
+          const v = (await A.understand('some vampire movies my flatmate would enjoy')).spec; assert.deepEqual([v.words, v.genres], [['vampire'], []], 'an AI cannot turn vampires into any horror');
+          assert.deepEqual((await F.find('ben', { words: ['quokka'] })).unmatched, ['Quokka']);
+          assert.deepEqual((await F.find('ben', { words: ['quokka'] })).items, [], 'nothing about it: nothing is shown, not something else');
+        } finally { set(was); cache.clear(); }
+      });
+      await test('ask: small talk, company and "new" in New York are not wishes', async () => {
+        const was = tmdb.search; cache.clear(); useAi({ provider: 'none' });
+        tmdb.search = async (q, kind) => ({ results: kind === 'keyword' && !/korean|flatmate/.test(q) ? [{ id: q.length, name: q }] : [] });
+        try {
+          const w = async (q) => { const { spec } = await A.understand(q); return [spec.words, spec.genres, spec.sort, spec.like]; };
+          assert.deepEqual(await w('movies about the mafia in new york'), [['mafia', 'New York'], [], '', []]);
+          assert.deepEqual(await w('a series about chefs or cooking'), [['Chef'], [], '', []]);
+          assert.deepEqual(await w('a series like Dark with time travel'), [['Time travel'], [], '', ['Dark']]);
+          assert.deepEqual(await w('a funny movie to watch with my grandmother for a rainy sunday'), [[], ['comedy'], '', []]);
+          assert.deepEqual(await w('best korean thriller movies'), [[], ['thriller'], 'best', []]);
+          assert.deepEqual(await w('horror movies set in space without zombies'), [['Space'], ['horror'], '', []]);
+          assert.deepEqual(await w('movies about the vietnam war'), [['vietnam war'], [], '', []], 'the longest subject counts');
+        } finally { tmdb.search = was; cache.clear(); }
       });
       await test('quick picks work with no AI at all', async () => {
         useAi({ provider: 'none' }); sent = [];

@@ -35,7 +35,7 @@ export async function test() { const d = await tmdb('/configuration'); return { 
 
 export const trending = (media = 'all', window = 'week', page) => tmdb(`/trending/${media}/${window}`, { page });
 // Just the title itself (genres, language), without the extras details() adds.
-export const brief = (media, id) => tmdb(`/${media}/${id}`);
+export const brief = (media, id, extra) => tmdb(`/${media}/${id}`, extra ? { append_to_response: extra } : {});
 export const popular = (media = 'movie') => tmdb(`/${media}/popular`);
 export const topRated = (media = 'movie') => tmdb(`/${media}/top_rated`);
 export const details = (media, id) => tmdb(`/${media}/${id}`, { append_to_response: 'videos,credits,recommendations,similar,watch/providers,external_ids' });
@@ -58,6 +58,8 @@ export async function searchTitle(title, media = 'multi') {
 }
 export const find = (externalId, source = 'tvdb_id') => tmdb(`/find/${externalId}`, { external_source: source });
 export const discover = (media, params) => tmdb(`/discover/${media}`, params);
+// Pictures of one title: posters without any writing, and its name as a logo.
+export const images = (media, id) => tmdb(`/${media}/${id}/images`, { include_image_language: 'en,null' });
 export const genres = (media) => tmdb(`/genre/${media}/list`);
 export const externalIds = (media, id) => tmdb(`/${media}/${id}/external_ids`);
 export const person = (id) => tmdb(`/person/${id}`, { append_to_response: 'combined_credits,external_ids' });
@@ -266,4 +268,4 @@ export async function comingSoonCinema(media = 'movie', limit = 24) {
   return { items: (d.results || []).slice(0, limit) };
 }
 
-export default { brief, collection, test, trending, popular, topRated, details, recommendations, similar, videos, search, searchTitle, find, discover, genres, externalIds, person, movieBrief, watchProviders, titleProviders, trailerKey, img, imdbTop, topByProvider, providerId, newlyAdded, inCinemasTop, comingSoonCinema, comingSoonProvider, STREAMING };
+export default { brief, images, collection, test, trending, popular, topRated, details, recommendations, similar, videos, search, searchTitle, find, discover, genres, externalIds, person, movieBrief, watchProviders, titleProviders, trailerKey, img, imdbTop, topByProvider, providerId, newlyAdded, inCinemasTop, comingSoonCinema, comingSoonProvider, STREAMING };

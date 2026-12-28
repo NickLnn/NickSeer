@@ -306,6 +306,22 @@ router.get('/ai-suggest', async (req, res) => {
   } catch (e) { res.status(200).json({ error: e.message, items: [], aiConfigured: aiOn }); }
 });
 
+// Phone slideshow: a poster with no writing on it, and the title's own logo.
+// ?ids=movie:550,tv:1396. A title without a clean poster is left out, and the
+// page keeps its normal poster. One nobody voted for is often labelled wrongly.
+const liked = (p) => (p.vote_average || 0) * (p.vote_count || 0) / ((p.vote_count || 0) + 3);
+const heroArt = (media, id) => cached(`heroart:v1:${media}:${id}`, 7 * TTL_DAY, async () => {
+  const d = await tmdb.images(media, id), first = (l, ok) => (l || []).filter(ok).sort((a, b) => liked(b) - liked(a))[0];
+  const poster = first(d.posters, (p) => !p.iso_639_1 && p.vote_count >= 1 && p.width >= 1000 && p.height > p.width);
+  const logo = first(d.logos, (p) => p.iso_639_1 === 'en' && p.file_path.endsWith('.png') && p.aspect_ratio > 0.8);
+  return poster ? { poster: tmdb.img(poster.file_path, 'original'), logo: logo ? tmdb.img(logo.file_path) : null, ratio: logo ? logo.aspect_ratio : null } : { poster: null };
+});
+router.get('/hero-art', async (req, res) => {
+  const ids = [...new Set(String(req.query.ids || '').split(','))].filter((x) => /^(movie|tv):\d{1,9}$/.test(x)).slice(0, 8), art = {};
+  await mapLimit(ids, FANOUT, async (k) => { const a = await heroArt(...k.split(':')).catch(() => null); if (a?.poster) art[k] = a; });
+  res.json({ art });
+});
+
 // Quick picks (no AI) and "ask in your own words". Same person rule as Home.
 const finderBusy = (req) => !allow(`finder:${req.user?.username || req.user?.plexId || req.ip || 'anon'}`, 20, 60000);
 const SLOW_DOWN = { error: 'A lot of questions at once. Try again in a minute.', items: [] };

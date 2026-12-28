@@ -4819,3 +4819,31 @@ button.bt-name:is(:focus-visible, .nav-focus)::after { outline: 2px solid #71b8e
   .lg-main { position: relative; min-width: 0; min-height: 100%; align-items: flex-end; overflow: visible; }
   .lg-page { width: min(440px, 100%); margin: 0 auto; padding: 32vh 22px calc(26px + var(--sab, 0px)); }
 }
+
+/* ==========================================================================
+   Phone slideshow without buttons — 2026-12-28 (app.js heroSlideshow)
+   The text sits at the bottom of the picture, and a tap opens the title.
+   ========================================================================== */
+@media (max-width: 600px) {
+  .hero.hero-tap { height: 64vh !important; padding-bottom: 6px !important; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+  .hero.hero-tap .hero-slide::after {
+    background: linear-gradient(180deg,
+      var(--bg) 0,
+      var(--bg) calc(env(safe-area-inset-top, 0px) + 40px),
+      rgba(10, 10, 15, 0.45) calc(env(safe-area-inset-top, 0px) + 72px),
+      rgba(10, 10, 15, 0) calc(env(safe-area-inset-top, 0px) + 112px),
+      rgba(10, 10, 15, 0) 54%,
+      rgba(10, 10, 15, 0.84) 82%,
+      var(--bg) 99%) !important;
+  }
+  .hero.hero-tap .hero-overview { margin-bottom: 14px !important; }
+  .hero.hero-tap .hero-dots { margin: 0 0 4px !important; }
+  .hero-open { display: block; width: 100%; margin: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; letter-spacing: inherit; line-height: inherit; text-align: left; text-shadow: inherit; }
+  .hero-logo { margin-bottom: 14px !important; }
+  .hero-logo .hero-open { font-size: 0; }          /* the name stays for screen readers */
+  .hero-logo img { display: block; max-width: 100%; opacity: 0; transition: opacity .2s ease; filter: drop-shadow(0 2px 10px rgba(0, 0, 0, .55)); }
+  .hero-logo img.in { opacity: 1; }
+  .hero-logo img.to-white { filter: brightness(0) invert(1) drop-shadow(0 2px 10px rgba(0, 0, 0, .55)); }
+  .hero-have { color: #35d07f; }
+  .hero-asked { color: #f5c518; }
+}

@@ -6,6 +6,7 @@ import { load } from '../config.js';
 import { cached, TTL_DAY } from '../lib/cache.js';
 import { chat, extractJson } from './ai.js';
 import { GENRES, clean, isEmpty } from './finder.js';
+import { read, labelOf, personOf, flat } from './topics.js';
 
 const TIMEOUT = 60000;
 const PROMPT = `You turn a request for something to watch into search filters. Answer with ONE JSON object and nothing else. Leave out every field the request does not mention.
@@ -19,7 +20,7 @@ const PROMPT = `You turn a request for something to watch into search filters. A
 "people": actors or directors they name
 "like": titles they want something similar to
 "titles": ONLY when they describe one particular film or series whose name they forgot: your best guesses, up to 5, most likely first
-"words": up to 2 plain subjects, such as "time travel" or "heist"
+"words": up to 3 plain subjects IN ENGLISH it must be about or set in, such as "world war ii", "vampire", "christmas". Never turn a subject into a genre
 "library": true if it must already be in their library, false if it must not
 "seen": "yes" only if they want to watch something again
 "sort": "best" for highest rated, "new" for newest
@@ -33,32 +34,62 @@ export const tidy = (q) => String(q ?? '').replace(/[\u0000-\u001f\u007f\s]+/g, 
 
 export async function understand(q) {
   const { ai } = load();
-  // Every word is one the rules know: no need to wait for a model.
-  if (covered(q)) return { spec: plain(q), ask: '', by: 'words' };
+  // Every word is one the rules or TMDB know: no need to wait for a model.
+  const base = plain(q), told = recalls(q) ? null : await read(wish(q), { genres: WORDS, known: Object.keys(LANGS) }).catch(() => null);
+  const clear = told && !told.left.length && !told.maybe.length && (told.sure.length > 0 || told.people.length > 0) && !(/\d/.test(told.said.reduce((t, w) => t.replace(w, ' '), flat(q))) && !base.from && !base.to && !base.maxMin && !base.minMin);
+  if (clear || covered(q)) return { spec: await withSubjects(base, q, told), ask: '', by: 'words' };
   if (ai?.provider && ai.provider !== 'none') {
     try {
       // The same words mean the same filters, whoever asks.
-      const o = await cached(`ask:${ai.provider}:${q.toLowerCase()}`, TTL_DAY, async () => {
+      const o = await cached(`ask:v2:${ai.provider}:${q.toLowerCase()}`, TTL_DAY, async () => {
         const user = `Request: ${q}` + (recalls(q) ? '\nThey describe ONE title they cannot name. Answer only with {"titles": [...]}: your 5 best guesses, most likely first.' : '');
         const raw = await chat([{ role: 'system', content: PROMPT }, { role: 'user', content: user }], PROMPT + '\n\n' + user, { json: true, timeout: TIMEOUT, first: true, maxTokens: ai.provider === 'ollama' ? 200 : 700 });
         const o = JSON.parse(extractJson(raw));
         if (!o || typeof o !== 'object' || Array.isArray(o)) throw new Error('not an answer');
         return o;
       });
-      const spec = clean(grounded(clean(o), q, ai.provider === 'ollama')), ask = typeof o.ask === 'string' ? tidy(o.ask).slice(0, 160) : '';
+      const spec = await withSubjects(clean(grounded(clean(o), q, ai.provider === 'ollama')), q, told, true), ask = typeof o.ask === 'string' ? tidy(o.ask).slice(0, 160) : '';
       // There is something to search for: its own question would only confuse.
       if (!isEmpty(spec)) return { spec, ask: '', by: 'ai' };
       if (ask) return { spec, ask, by: 'ai' };
     } catch (e) { console.warn('[ask] the AI did not help:', String(e.message).slice(0, 160)); }
-    return { spec: plain(q), ask: '', by: 'words', failed: true };
+    return { spec: await withSubjects(base, q, told), ask: '', by: 'words', failed: true };
   }
-  return { spec: plain(q), ask: '', by: 'words' };
+  return { spec: await withSubjects(base, q, told), ask: '', by: 'words' };
 }
+
+const latin = (q) => !/[^\u0000-\u024f\u2000-\u206f]/.test(flat(q));
+const wish = (q) => { const l = likeOf(q); return l ? q.replace(l[0], ' , ') : q; };
+// "World war 2 movies" is about the Second World War: that is a must, and "war" in
+// it is no genre. What they typed goes before what an AI made of it.
+async function withSubjects(spec, q, told, ai) {
+  if (!told) return spec;
+  if (!spec.media) { const t = flat(q), film = /ταινι|φιλμ/.test(t), tv = /σειρ/.test(t); if (film !== tv) spec = { ...spec, media: film ? 'movie' : 'tv' }; }
+  const names = [...spec.people, ...spec.like];
+  const r = names.length ? await read(wish(q), { genres: WORDS, known: Object.keys(LANGS), skip: names }).catch(() => told) : told;
+  const same = (a, b) => labelOf(a) === labelOf(b) || flat(a).split(/\s+/).some((w) => w.length > 2 && flat(b).split(/\s+/).includes(w));
+  const words = [...r.sure], isGenre = (w) => Object.values(WORDS).some((x) => new RegExp(`^(?:${x})$`).test(flat(w)));
+  for (const w of spec.words) if (!isGenre(w) && !words.some((x) => same(x, w))) words.push(w);
+  let people = [...spec.people, ...told.people.filter((p) => !spec.people.some((x) => same(x, p)) && !spec.like.some((x) => same(x, p)))];
+  // Nobody else understood it: a name, or a word to look for in titles and stories.
+  if (!spec.titles.length) for (const { text, sure } of r.left) {
+    if (!sure || words.some((x) => same(x, text)) || names.some((x) => same(x, text))) continue;
+    const who = await personOf(text);
+    if (who) people = [...people, who]; else if (!words.length) words.push(text);
+  }
+  if (!words.length && (people.length || !ai || isEmpty(spec))) words.push(...r.maybe);
+  if (!words.length) return clean({ ...spec, people });
+  // Only a genre they said besides the subject.
+  let rest = flat(wish(q)); for (const s of r.said) rest = rest.replace(s, ' , ');
+  if (spec.sort && latin(q) && !HINT.sort.test(rest)) spec = { ...spec, sort: '' };       // New York is not "new"
+  const said = (g) => new RegExp(WORDS[g] ? `(?<![a-z])(?:${WORDS[g]})(?![a-z])|${GREEK[g] || '§'}` : g).test(rest);
+  return clean({ ...spec, people, words, genres: spec.genres.filter(said) });
+}
+
 
 // Small models add filters nobody asked for ("Ben Stiller", "Greek"). A name must
 // be in the question; with a local model the rest needs a word for it too
 // (English and Greek).
-const flat = (t) => String(t).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 const HINT = {
   media: /movie|film|seri|show|tv|episode|season|ταινι|φιλμ|σειρ|επεισοδι/, time: /\d|hour|minute|short|long|quick|one|two|three|ωρα|ωρες|ωρων|λεπτ|συντομ|μικρη|μεγαλη/,
   years: /\d\d|new|old|recent|classic|latest|modern|decade|νεα|νεο|παλι|κλασικ|προσφατ|δεκαετ/, sort: /best|top|rated|great|new|latest|recent|καλυτερ|κορυφαι|νεα|νεο|προσφατ/,
@@ -77,33 +108,33 @@ function grounded(o, q, strict) {
   o.titles = [];
   if (/movie|film|ταινι|φιλμ/.test(t) && /series|show|\btv\b|σειρ/.test(t)) o.media = '';   // both named
   if (!strict) return o;
-  const named = (g) => new RegExp(WORDS[g] || g).test(t), latin = !/[^\u0000-\u024f\u2000-\u206f]/.test(t);
+  const named = (g) => new RegExp(WORDS[g] || g).test(t), plainLetters = latin(q);
   if (!HINT.media.test(t)) o.media = '';
   if (!HINT.time.test(t)) o.maxMin = o.minMin = null;
   if (!HINT.years.test(t)) o.from = o.to = null;
   if (!HINT.sort.test(t)) o.sort = '';
   if (!HINT.library.test(t)) o.library = null;
   if (!HINT.again.test(t)) o.seen = '';
-  o.without = o.without.filter((g) => HINT.not.test(t) && (named(g) || !latin));
-  if (o.like.length || o.people.length) { o.genres = o.genres.filter(named); o.words = o.words.filter(says); }
-  if (o.words.length) { o.words = o.words.filter(says); if (o.words.length) o.genres = o.genres.filter(named); }
-  // An actor and something else they said ("on a ship"), which the model left out.
-  if (o.people.length && !o.words.length && !o.genres.length && latin) o.words = left(q, o.people).slice(0, 2);
+  o.without = o.without.filter((g) => HINT.not.test(t) && (named(g) || !plainLetters));
+  // A Greek question gets its subjects back in English, so those cannot be compared.
+  if (plainLetters) { o.words = o.words.filter(says); if (o.like.length || o.people.length || o.words.length) o.genres = o.genres.filter(named); }
   const names = (l) => ['en', 'el'].map((x) => flat(new Intl.DisplayNames([x], { type: 'language' }).of(l)).slice(0, 5));
   if (o.lang && !names(o.lang).some((n) => t.includes(n))) o.lang = '';
   return o;
 }
 
-const WORDS = { comedy: 'funny|comed(?:y|ies)|laugh', horror: 'scary|horror|creepy', romance: 'romantic|romance|love story', 'sci-fi': 'sci-?fi|science fiction|space', thriller: 'thriller|tense|suspense', action: 'action', adventure: 'adventure', animation: 'animat(?:ed|ion)|anime|cartoon', crime: 'crime|mafia|gangster', documentary: 'documentar(?:y|ies)', drama: 'drama', family: 'family|kids|children', fantasy: 'fantasy|magic', history: 'histor(?:y|ical)', mystery: 'myster(?:y|ious)|whodunit', war: 'war', western: 'western' };
+const WORDS = { comedy: 'funny|comed(?:y|ies)|laugh', horror: 'scary|horror|creepy', romance: 'romantic|romance|love story', 'sci-fi': 'sci-?fi|science fiction', thriller: 'thriller|tense|suspense', action: 'action', adventure: 'adventure', animation: 'animat(?:ed|ion)|anime|cartoon', crime: 'crime', documentary: 'documentar(?:y|ies)', drama: 'drama', family: 'family|kids|children', fantasy: 'fantasy', history: 'histor(?:y|ical)', mystery: 'myster(?:y|ious)|whodunit', war: 'war', western: 'western' };
+const GREEK = { comedy: 'κωμωδι|αστει', horror: 'τρομο|τρομακτ', romance: 'ρομαντ|αισθηματ', 'sci-fi': 'επιστημονικ', thriller: 'θριλερ', action: 'δραση', adventure: 'περιπετει', animation: 'κινουμενα|παιδικ', crime: 'αστυνομικ|εγκλημα', documentary: 'ντοκιμαντερ', drama: 'δραμα', family: 'οικογενει|παιδι', fantasy: 'φαντασια', history: 'ιστορικ', mystery: 'μυστηρι', western: 'γουεστερν' };
 const LANGS = { korean: 'ko', greek: 'el', french: 'fr', spanish: 'es', japanese: 'ja', german: 'de', italian: 'it', turkish: 'tr', danish: 'da', swedish: 'sv', norwegian: 'no' };
 const COUNT = { one: 1, two: 2, three: 3, four: 4 };
+const likeOf = (q) => { const l = /\b(?:like|similar to)\s+(.+?)(?=\s+(?:that|which|but|under|from|i|in my|with|about|set)\b|[,.!?]|$)/i.exec(q); return l && !/^(?:a|an|to|something|it)\b/i.test(l[1]) ? l : null; };
 // Without an AI: the plain things people type, in English.
 export function plain(q) {
   const t = ' ' + q.toLowerCase() + ' ', o = { genres: [], without: [] };
   // "like Severance": the name as they typed it, up to where the wish goes on.
-  const like = /\b(?:like|similar to)\s+(.+?)(?=\s+(?:that|which|but|under|from|i|in my|with)\b|[,.!?]|$)/i.exec(q);
+  const like = likeOf(q);
   const rest = like ? t.replace(like[0].toLowerCase(), ' ') : t;
-  if (like && !/^(?:a|an|to|something|it)\b/i.test(like[1])) o.like = [like[1]];
+  if (like) o.like = [like[1]];
   const film = /\b(?:movies?|films?)\b/.test(rest), tv = /\b(?:series|shows?|tv)\b/.test(rest);
   if (film !== tv) o.media = film ? 'movie' : 'tv';       // "a movie or a series" is both
   for (const [g, w] of Object.entries(WORDS)) {
@@ -122,10 +153,6 @@ export function plain(q) {
   if (/\bbest\b|top rated/.test(rest)) o.sort = 'best'; else if (/\bnew(?:est)?\b|latest|recent/.test(rest)) o.sort = 'new';
   return clean(o);
 }
-
-// The words that still mean something without the names and the small talk.
-const TALK = new Set('about alone also around because being best bored can could day days does ever evening family from funny getting give good great have he her him his hour hours how into just know last least less like long maybe minute minutes more most movie movies film films series show shows much must my need new night nice not now off old older oldest one only other over please really recent seen she short some something starring than that the their them then they thing things this time tonight too two three under very want wanted was watch watched way were what when where which while who will with without would year years young your and any are for our out has had find anything role plays playing played play actor actress already library own'.split(' '));
-const left = (q, names) => { const no = new Set(names.flatMap((n) => flat(n).split(/[^a-z0-9]+/))); return [...new Set(flat(q).split(/[^a-z]+/))].filter((w) => w.length > 2 && !TALK.has(w) && !no.has(w) && !Object.keys(LANGS).includes(w) && !Object.values(WORDS).some((r) => new RegExp(`^(?:${r})$`).test(w))); };
 
 // Nothing left over once the known words and the small ones are taken out.
 export function covered(q) {

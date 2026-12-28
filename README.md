@@ -47,6 +47,7 @@ A modern, self-hosted discovery hub and request manager for **Plex** & **Jellyfi
 - **IMDb ratings with the poster:** the score is already on the poster when it slides into view, also when you scroll fast. A movie and a series never share each other's score.
 - **AI reasons under the poster:** AI Suggestions shows the title and the full reason below each poster, so the artwork stays clear.
 - **Ask in your own words:** type what you feel like watching on AI Suggestions, such as *"a funny movie under two hours that I already have"* or *"that film where a man lives the same day again and again"*. The answer is posters with a short reason. NickSeer shows the filters it understood, and you can take any of them off. You can mix an actor with subjects, as in *"a movie with Tom Hanks for Christmas and a train"*: what fits all of it comes first, also when you have already seen it.
+- **What you ask for is what you get:** ask for *"world war 2 movies"* or *"christmas movies"* and every answer is about that. Each poster says why it is there. When only some titles have everything you asked for, they come first and NickSeer tells you. When nothing fits, it says so.
 - **Quick picks:** *Under two hours*, *Something different*, *Best I already have* and *Surprise me*. They use your own history and library, and work without any AI.
 - **Movies and series together:** AI Suggestions shows both by turns, unless you ask for one of them. Each poster says *In library* when you already have it, or *Requested* when it is on its way.
 - **Posters first on Movies and TV:** both pages open with the posters. While a page loads, you see its shape instead of an empty screen.
@@ -69,6 +70,7 @@ A modern, self-hosted discovery hub and request manager for **Plex** & **Jellyfi
 - **Pull to Refresh:** pull down from the top of any list view to reload it.
 - **Tabs that behave like an app:** each tab remembers where you were scrolled to, tab changes cross-fade, and tapping the tab you are already on jumps back to the top.
 - **Portrait artwork on phones:** the slideshow uses the tall poster on small screens, placed below the top bar so faces are not hidden behind it.
+- **Tap the slideshow on phones:** the slideshow has no buttons in the way. It shows a clean poster with the title's own logo, and says *In library* or *Requested* next to the rating. Tap the picture for the trailer, the details and the request button, or swipe for the next one.
 - **Share sheet:** share any title from its detail sheet with the native iOS / Android share menu.
 - **Opens Plex and IMDb apps (iPhone / iPad):** "Open in Plex" and IMDb links open the installed app on that title, and fall back to the web page if the app is not installed.
 - **Studio logo beside the title:** the streaming service / studio logo on a title's detail sheet sits right next to its name.
