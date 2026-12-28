@@ -166,6 +166,30 @@ async function readList(p) {
   return { items: await readFriend(p.id), via: 'friend' };
 }
 
+// The latest titles on one account's watchlist, for that person's own
+// suggestions: [{ media, id, title }]. Read with their own Plex sign-in, or as
+// a friend only if you included them in Settings. Nothing is requested here.
+export async function latestOf(username, max = 8) {
+  const u = (load().auth?.users || []).find((x) => String(x.username).toLowerCase() === String(username || '').toLowerCase());
+  if (!u) return [];
+  let items = null;
+  if (u.plexToken) {
+    try {
+      const j = await getJson(`${DISCOVER}/library/sections/watchlist/all?includeGuids=1&sort=watchlistedAt:desc&X-Plex-Container-Start=0&X-Plex-Container-Size=${max}`, u.plexToken);
+      items = (j?.MediaContainer?.Metadata || []).map((m) => ({ key: String(m.ratingKey), title: m.title || '', media: mediaOf(m.type), guids: m.Guid || null }));
+    } catch { /* the sign-in expired: try as a friend */ }
+  }
+  if (!items) {
+    const st = read();
+    if (!st.enabled) return [];
+    const p = (await people()).list.find((x) => x.account === u.username && x.friend && st.people[x.id]);
+    if (!p) return [];
+    items = await readFriend(p.id);
+  }
+  const out = await Promise.all(items.filter((i) => i.media).slice(0, max).map(async (i) => ({ media: i.media, title: i.title, id: await tmdbIdOf(i).catch(() => null) })));
+  return out.filter((i) => i.id);
+}
+
 // --- one new title ----------------------------------------------------------
 async function tmdbIdOf(item) {
   let guids = item.guids;
@@ -326,4 +350,4 @@ export function start() {
   setInterval(tick, EVERY_MS).unref();
 }
 
-export default { people, run, status, configure, start, MAX_NEW, EVERY_MS };
+export default { latestOf, people, run, status, configure, start, MAX_NEW, EVERY_MS };

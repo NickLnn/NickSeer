@@ -60,7 +60,7 @@ function card(it) {
 
 async function openDetail(item) {
   if (window.openDetail && window.openDetail !== openDetail) {
-    return window.openDetail(item);
+    return window.openDetail({ ...item, from: 'mine' });
   }
   const modal = document.getElementById('modal'); const cardEl = document.getElementById('modalCard');
   if (!modal || !cardEl) return;
@@ -172,7 +172,7 @@ function paint(d) {
 
   if (!d.aiConfigured) {
     src.textContent = 'not set up'; sub.textContent = 'No AI provider configured.';
-    grid.innerHTML = `<div class="ais-empty" style="grid-column:1/-1"><h3>Set up your AI brain</h3><p>Add your local model (llama.cpp/Ollama) or an OpenAI key for AI-ranked picks with reasons.</p><button class="ais-cta" id="aisCfg">Open Settings → AI Brain</button></div>`;
+    grid.innerHTML = `<div class="ais-empty" style="grid-column:1/-1"><h3>Set up your AI brain</h3><p>Add your local model (llama.cpp/Ollama) or an OpenAI key for AI-ranked picks with reasons.</p><button class="ais-cta" id="aisCfg">Open Settings → AI suggestions</button></div>`;
     const b = document.getElementById('aisCfg'); if (b) b.onclick = () => document.getElementById('settingsBtn')?.click();
     return;
   }
@@ -182,7 +182,7 @@ function paint(d) {
   sub.textContent = (d.basedOn && d.basedOn.length ? `Based on your last ${days} days: ${d.basedOn.join(', ')}` : `Tailored to your last ${days} days`)
     + (d.pending ? ' · quick picks shown — the AI is refining the order' : '');
   const items = d.items || [];
-  if (!items.length) { grid.innerHTML = `<div class="ais-empty" style="grid-column:1/-1"><h3>No suggestions right now</h3><p>Try ⟳ refresh, or loosen the filters in Settings → AI Brain.</p></div>`; return; }
+  if (!items.length) { grid.innerHTML = `<div class="ais-empty" style="grid-column:1/-1"><h3>No suggestions right now</h3><p>Try ⟳ refresh, or loosen the filters in Settings → AI suggestions.</p></div>`; return; }
   items.forEach((it) => grid.appendChild(card(it)));
   if (window.__nsScanImdb) window.__nsScanImdb();   // ask imdb-badge to paint these
 }

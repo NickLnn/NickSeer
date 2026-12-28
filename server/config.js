@@ -25,7 +25,7 @@ const DEFAULTS = {
   imdb: { movieListId: '8647021', tvListId: '' },
   boxoffice: { source: 'bom', area: '' },
   ai: { provider: 'none', openaiApiKey: '', localApiKey: '', openaiModel: 'gpt-4o-mini', ollamaUrl: '', ollamaModel: 'llama3.1', ollamaEmbedModel: 'nomic-embed-text' },
-  recommendation: { level: 1, historyDepth: 300, dedupeSeries: true },
+  recommendation: { level: 1, historyMonths: 12 },
   cache: { ttlHours: 24 },
   // Local login. Users now may also carry a Plex identity (plexId, plexToken,
   // thumb) when they signed in via Plex. `approvals` gates requesting.

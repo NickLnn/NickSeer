@@ -9,33 +9,10 @@ async function loadTuning() {
   try { const c = await fetch('/api/settings', { headers: authHeaders() }).then((r) => r.json()); if (c && c.aiTuning) current = { ...current, ...c.aiTuning }; } catch { /* keep defaults */ }
 }
 
-function injectStyles() {
-  if (document.getElementById('tuning-styles')) return;
-  const css = `
-  .tune-wrap{margin-top:18px;padding-top:16px;border-top:1px solid rgba(255,255,255,.08);}
-  .tune-h{font-size:14px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:#9aa0ad;margin-bottom:4px;}
-  .tune-hint{font-size:12px;color:#9aa0ad;margin-bottom:14px;}
-  .tune-row{margin-bottom:16px;}
-  .tune-label{display:flex;justify-content:space-between;font-size:13px;font-weight:700;color:#eaeaf0;margin-bottom:6px;}
-  .tune-val{color:#3aa0ff;font-weight:800;}
-  .tune-range{width:100%;-webkit-appearance:none;appearance:none;height:6px;border-radius:999px;background:rgba(255,255,255,.14);outline:none;}
-  .tune-range::-webkit-slider-thumb{-webkit-appearance:none;width:18px;height:18px;border-radius:50%;background:linear-gradient(135deg,#3aa0ff,#1E88C7);cursor:pointer;box-shadow:0 2px 6px rgba(0,0,0,.4);}
-  .tune-range::-moz-range-thumb{width:18px;height:18px;border:0;border-radius:50%;background:#1E88C7;cursor:pointer;}
-  .tune-toggle{display:flex;align-items:center;gap:10px;margin:6px 0 14px;}
-  .tune-switch{width:44px;height:24px;border-radius:999px;background:rgba(255,255,255,.16);position:relative;cursor:pointer;transition:.2s;flex:0 0 auto;}
-  .tune-switch.on{background:#1E88C7;}
-  .tune-switch i{position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;background:#fff;transition:.2s;}
-  .tune-switch.on i{left:23px;}
-  .tune-save{margin-top:6px;padding:9px 16px;border:0;border-radius:10px;font-weight:800;font-size:13px;cursor:pointer;background:linear-gradient(135deg,#3aa0ff,#1E88C7);color:#fff;}
-  .tune-save:hover{filter:brightness(1.05);}
-  .tune-msg{margin-left:10px;font-size:12.5px;font-weight:700;}`;
-  const st = document.createElement('style'); st.id = 'tuning-styles'; st.textContent = css; document.head.appendChild(st);
-}
-
-function sliderRow(id, label, min, max, step, val, suffix) {
-  return `<div class="tune-row">
-    <div class="tune-label"><span>${label}</span><span class="tune-val"><span id="${id}-out">${val}</span>${suffix || ''}</span></div>
-    <input class="tune-range" type="range" id="${id}" min="${min}" max="${max}" step="${step}" value="${val}">
+function sliderRow(id, label, hint, min, max, step, val, suffix) {
+  return `<div class="st-row">
+    <div class="st-lbl"><label for="${id}">${label}</label>${hint ? `<small>${hint}</small>` : ''}</div>
+    <div class="st-ctl"><div class="st-range"><input type="range" id="${id}" min="${min}" max="${max}" step="${step}" value="${val}"><output><span id="${id}-out">${val}</span>${suffix || ''}</output></div></div>
   </div>`;
 }
 
@@ -46,24 +23,25 @@ async function inject() {
   const seg = body.querySelector('[data-seg="ai.provider"]'); if (!seg) return;      // AI tab only
   if (document.getElementById('tuneWrap')) return;                                    // once
   await loadTuning();
-  injectStyles();
+  // The page may have changed, or a second run finished first, while loading.
+  if (!body.contains(seg) || document.getElementById('tuneWrap')) return;
 
   const wrap = document.createElement('div');
-  wrap.id = 'tuneWrap'; wrap.className = 'tune-wrap';
+  wrap.id = 'tuneWrap'; wrap.className = 'st-group';
   wrap.innerHTML = `
-    <div class="tune-h">AI Suggestions tuning</div>
-    <div class="tune-hint">Controls the quality/scope of the AI Suggestions tab.</div>
-    ${sliderRow('tuneRating', 'Minimum ★ rating', 0, 9, 0.1, current.minRating, '')}
-    ${sliderRow('tuneVotes', 'Minimum votes (less obscure)', 0, 1000, 10, current.minVotes, '')}
-    ${sliderRow('tuneMax', 'Max candidates', 20, 150, 5, current.maxCandidates, '')}
-    ${sliderRow('tuneDays', 'Watch history window', 14, 365, 1, current.historyDays, ' days')}
-    <div class="tune-toggle"><div class="tune-switch ${current.englishOnly ? 'on' : ''}" id="tuneEn"><i></i></div><span style="font-weight:700;color:#eaeaf0">English only <span style="color:#9aa0ad;font-weight:500">(ignore your foreign-language history)</span></span></div>
-    <button class="tune-save" id="tuneSave" type="button">Save tuning</button><span class="tune-msg" id="tuneMsg"></span>`;
+    <h4>What gets suggested</h4>
+    <div class="st-box">
+      ${sliderRow('tuneRating', 'Lowest rating', '', 0, 9, 0.1, current.minRating, '')}
+      ${sliderRow('tuneVotes', 'Fewest votes', 'Higher means better known titles.', 0, 1000, 10, current.minVotes, '')}
+      ${sliderRow('tuneMax', 'Titles to choose from', '', 20, 150, 5, current.maxCandidates, '')}
+      ${sliderRow('tuneDays', 'Look back', 'How much of your watch history counts.', 14, 365, 1, current.historyDays, ' days')}
+      <label class="st-row st-tog"><span class="st-lbl"><span class="st-t">English only</span><small>Ignores what you watched in other languages.</small></span><input type="checkbox" role="switch" class="st-sw" id="tuneEn" ${current.englishOnly ? 'checked' : ''}></label>
+    </div>
+    <div class="st-test"><button class="st-btn" id="tuneSave" type="button" data-nav>Save suggestions</button><span class="test-result" id="tuneMsg" role="status"></span></div>`;
   body.appendChild(wrap);
 
   const bind = (id) => { const el = document.getElementById(id); const out = document.getElementById(id + '-out'); el.addEventListener('input', () => { out.textContent = el.value; }); };
   ['tuneRating', 'tuneVotes', 'tuneMax', 'tuneDays'].forEach(bind);
-  const sw = document.getElementById('tuneEn'); sw.addEventListener('click', () => sw.classList.toggle('on'));
 
   document.getElementById('tuneSave').addEventListener('click', async () => {
     const msg = document.getElementById('tuneMsg');
@@ -72,13 +50,13 @@ async function inject() {
       minVotes: Number(document.getElementById('tuneVotes').value),
       maxCandidates: Number(document.getElementById('tuneMax').value),
       historyDays: Number(document.getElementById('tuneDays').value),
-      englishOnly: document.getElementById('tuneEn').classList.contains('on')
+      englishOnly: document.getElementById('tuneEn').checked
     };
     try {
       const r = await fetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json', ...authHeaders() }, body: JSON.stringify({ aiTuning }) }).then((x) => x.json());
-      if (r.ok) { msg.textContent = '✓ saved — open AI Suggestions & hit ⟳'; msg.style.color = '#7ef0b0'; current = aiTuning; }
-      else { msg.textContent = '✕ ' + (r.error || 'failed'); msg.style.color = '#ff9a9a'; }
-    } catch (e) { msg.textContent = '✕ ' + e.message; msg.style.color = '#ff9a9a'; }
+      if (r.ok) { msg.textContent = 'Saved. Refresh AI Suggestions to see the change.'; msg.className = 'test-result ok'; current = aiTuning; }
+      else { msg.textContent = r.error || 'Could not save'; msg.className = 'test-result bad'; }
+    } catch (e) { msg.textContent = e.message; msg.className = 'test-result bad'; }
   });
 }
 

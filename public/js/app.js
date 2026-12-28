@@ -124,13 +124,14 @@ document.addEventListener('click', (e) => {
 //  2) Search no longer steals focus onto the first result while you're still
 //     typing/paused (was causing an unwanted "jump" on desktop AND mobile).
 //     Focus into results now only happens on an intentional ArrowDown/Enter.
-import { toast, el, api, stars, authToken , escHTML, hasCache, prefetch, castTileHTML } from './util.js';
+import { toast, el, api, stars, authToken , escHTML, hasCache, clearApiCache, prefetch, castTileHTML } from './util.js';
 import { openSettings, LOGOS } from './settings.js';
 import { setFocus } from './nav.js';
 import { simpleRequestHtml, wireSimpleRequest } from './reqquality.js';
 import { ICON, brandSvg } from './logos.js';
 import { renderTitlePage } from './titlepage.js';
 import { renderAllTime } from './alltime.js';
+import { pickBanner, changePicks } from './tastepick.js';
 // Overlay lifecycle lives in its own module — see the note in overlay.js for
 // why it must not be imported from app.js.
 import { closeAllOverlays, applyScrollLock, releaseScrollLock, anyOverlayOpen, enableSheetDrag, clearSheetDrag } from './overlay.js';
@@ -853,6 +854,7 @@ async function renderHome(force, seq) {
   if (!alive()) return;
 
   const heroHost = el('div', { id: 'homeHero' });
+  const askHost = el('div', { id: 'homeAsk' });
   const persoHost = el('div', { id: 'homePerso' });
   const curatedHost = el('div', { id: 'homeCurated' });
   // The skeleton showView() painted stays up until the first source lands, so
@@ -873,7 +875,7 @@ async function renderHome(force, seq) {
     // source still paints into its own host the moment it lands, so a slow
     // recommendation build cannot delay trending, and a slow TMDB call cannot
     // push the personalised rows to the top.
-    app.append(heroHost, curatedHost, persoHost);
+    app.append(heroHost, askHost, curatedHost, persoHost);
   };
 
   let heroPainted = false;
@@ -908,13 +910,19 @@ async function renderHome(force, seq) {
     .then((home) => {
       if (!alive()) return null;
       if (home?.error) upstreamErr = home.error;
-      const persoRows = (home?.rows || []).filter((r) => r && r.items && r.items.length);
+      // from: 'mine' = a personal suggestion, see the buttons in titlepage.js.
+      const persoRows = (home?.rows || []).filter((r) => r && r.items && r.items.length).map((r) => ({ ...r, items: r.items.map((c) => ({ ...c, from: 'mine' })) }));
       if (persoRows.length || home?.cold) mountHosts();
       paintHero(persoRows[0]?.items);
-      if (home?.cold && !persoRows.length) {
-        persoHost.appendChild(rowSub("No watch history yet — showing trending & charts. Watch a few things in Plex and Home becomes personal."));
+      const picker = { query: userQuery(), done: () => showView('home', true) };
+      if (home?.picks === 'ask') askHost.appendChild(pickBanner(picker));
+      if (home?.cold && !persoRows.length && !home.picks) {
+        persoHost.appendChild(rowSub(home.reason === 'nobody'
+          ? 'Choose who is watching to see suggestions made for them.'
+          : 'Nothing watched yet. Watch something in Plex and suggestions made just for you appear here.'));
       }
-      stagger(persoHost, persoRows.map((row) => () => rowEl(row.title, row.items, row.title.startsWith('Picked'))));
+      stagger(persoHost, persoRows.map((row) => () => rowEl(row.title, row.items, ROW_NOTES[row.kind])));
+      if (home?.picks === 'change') askHost.appendChild(changePicks(picker));
       if (persoRows.length) firstPaint();
       return persoRows;
     });
@@ -926,7 +934,9 @@ async function renderHome(force, seq) {
       if (curated?.error) upstreamErr = curated.error;
       const curatedRows = (curated?.rows || []).filter((r) => r && r.items && r.items.length && !isTop(r.title) && !r.brand);
       if (curatedRows.length) mountHosts();
-      paintHero(curatedRows[0]?.items);
+      // The big pictures on top are personal too: the shared trending titles
+      // are only used when this person has no rows of their own.
+      homeReq.then((own) => { if (alive() && !own?.length) paintHero(curatedRows[0]?.items); });
       stagger(curatedHost, curatedRows.map((row) => () => rowEl(row.title, row.items, false, false, row.brand)));
       if (curatedRows.length) firstPaint();
       return curatedRows;
@@ -1012,7 +1022,7 @@ async function renderCategory(media, force, seq) {
     const trItems = trlist.map((c) => normalize(c, 'movie'));
     if (trItems.slice(0, 7).length) app.appendChild(heroSlideshow(trItems.slice(0, 7)));
     app.appendChild(rowEl('Trending Movies', trItems));
-    app.appendChild(rowEl('IMDb Top 250 · Movies', (imdb.items || []).map((c) => normalize(c, 'movie')), false, true));
+    app.appendChild(rowEl('IMDb Top 250 · Movies', (imdb.items || []).map((c) => ({ ...normalize(c, 'movie'), from: 'imdb' })), false, true));
     focusFirstCard();
     return;
   }
@@ -1030,7 +1040,7 @@ async function renderCategory(media, force, seq) {
   const trItems = trlist.map((c) => normalize(c, media));
   if (trItems.slice(0, 7).length) app.appendChild(heroSlideshow(trItems.slice(0, 7)));
   app.appendChild(rowEl('Trending Series', trItems));
-  app.appendChild(rowEl('IMDb Top 250 · Series', (imdb.items || []).map((c) => normalize(c, media)), false, true));
+  app.appendChild(rowEl('IMDb Top 250 · Series', (imdb.items || []).map((c) => ({ ...normalize(c, media), from: 'imdb' })), false, true));
   focusFirstCard();
 }
 
@@ -1184,15 +1194,36 @@ async function renderStreaming(force, seq) {
   }
   if ((streamRows[0]?.items || []).slice(0, 7).length) app.appendChild(heroSlideshow(streamRows[0].items.slice(0, 7)));
   const fns = [];
-  for (const row of streamRows) fns.push(() => rowEl(row.title, row.items, false, true, row.brand));
+  for (const row of streamRows) fns.push(() => {
+    const node = rowEl(row.title, row.items, false, true, row.brand);
+    node.dataset.brand = row.brand || '';
+    // Say what each list is: Netflix's is its own chart, the rest are not.
+    const note = row.source === 'netflix' ? `Netflix's own chart for ${row.country}, week to ${chartDay(row.week)}` : row.source === 'tmdb' ? 'By popularity on TMDB' : '';
+    if (note) node.querySelector('.row-head').appendChild(el('div', { class: 'row-sub' }, note));
+    return node;
+  });
+  const target = streamTarget; streamTarget = null;
   const renderChunk = (start, count) => {
     if (seq && seq !== currentViewSeq) return;
     const chunk = fns.slice(start, start + count);
     for (const fn of chunk) app.appendChild(fn());
     if (start + count < fns.length) requestAnimationFrame(() => setTimeout(() => renderChunk(start + count, count), 20));
+    else if (target) requestAnimationFrame(() => {
+      const row = app.querySelector(`.row[data-brand="${target}"]`);
+      if (row) row.scrollIntoView({ block: 'start' });
+    });
   };
   renderChunk(0, 3);
-  focusFirstCard();
+  if (!target) focusFirstCard();
+}
+const chartDay = (iso) => { try { return new Date(iso + 'T12:00:00').toLocaleDateString(undefined, { day: 'numeric', month: 'long' }); } catch { return iso; } };
+// From a title's Top 10 badge: the Streaming tab, at that service's row.
+let streamTarget = null;
+function openStreaming(media, key) {
+  mediaToggle.streaming = media === 'tv' ? 'tv' : 'movie';
+  streamTarget = key;
+  viewScroll.delete('streaming');
+  showView('streaming');
 }
 async function renderNew(force, seq) {
   const media = mediaToggle.new;
@@ -1465,7 +1496,8 @@ function heroSlideshow(items) {
 }
 function stopSlideshow() { if (slideTimer) { clearInterval(slideTimer); slideTimer = null; } }
 // Row with optional streaming brand logo before the title.
-function rowEl(title, items, isPicked, ranked, brand) {
+const ROW_NOTES = { picked: 'from what you have watched', ready: 'on your Plex, not seen yet' };
+function rowEl(title, items, note, ranked, brand) {
   const wrap = el('section', { class: 'row' });
   const titleNode = el('div', { class: 'row-title' });
   const inner = el('div', { class: 'row-title-wrap' });
@@ -1473,7 +1505,7 @@ function rowEl(title, items, isPicked, ranked, brand) {
   if (bb) inner.appendChild(bb);
   inner.appendChild(el('span', {}, title));
   titleNode.appendChild(inner);
-  wrap.appendChild(el('div', { class: 'row-head' }, [titleNode, isPicked ? el('div', { class: 'row-sub' }, 'tuned to your Plex history') : null]));
+  wrap.appendChild(el('div', { class: 'row-head' }, [titleNode, note ? el('div', { class: 'row-sub' }, note) : null]));
   const scroll = el('div', { class: 'row-scroll' });
   // Cap rail length on phones.
   //
@@ -1487,7 +1519,7 @@ function rowEl(title, items, isPicked, ranked, brand) {
   // are already short (Home's are ~20) are unaffected.
   const all = items || [];
   const shown = (MOBILE_RAIL_CAP && all.length > MOBILE_RAIL_CAP) ? all.slice(0, MOBILE_RAIL_CAP) : all;
-  shown.forEach((it, i) => scroll.appendChild(card(it, ranked ? i + 1 : null)));
+  shown.forEach((it, i) => scroll.appendChild(card(it, ranked ? it.rank || i + 1 : null)));
   if (!all.length) scroll.appendChild(el('div', { class: 'row-sub', style: 'padding:20px' }, 'Nothing here yet.'));
   // Same scroll affordance as the modal rails: arrows for mouse users, edge
   // fade for everyone. Poster rows had neither and no visible scrollbar.
@@ -1559,7 +1591,7 @@ function card(item, rank) {
   }
   if (item.rating) c.appendChild(el('div', { class: 'card-badge' }, stars(item.rating)));
   if (rank) c.appendChild(el('div', { class: 'card-rank' }, String(rank)));
-  if (item.why) c.appendChild(el('div', { class: 'why-chip', title: item.why }, item.why));
+  // Why it is suggested is on the title page; on the poster it covered the rating.
   c.appendChild(el('div', { class: 'card-info' }, [el('div', { class: 'card-name' }, item.title), el('div', { class: 'card-year' }, item.year || '')]));
   return c;
 }
@@ -1633,11 +1665,37 @@ function sheetArt(o) {
 // new one lives in titlepage.js; 'classic' is the page below, kept complete so
 // the change can be undone with one switch.
 const classicTitlePage = () => bootstrapData?.ui?.titlePage === 'classic';
+// "Not interested" and "Seen it", per profile: asked once, then kept up to date here.
+let notWanted = null;
+const notInterested = {
+  async load() {
+    const who = userQuery();
+    if (!notWanted || notWanted.who !== who) {
+      const r = await api('/api/discover/not-interested' + who);
+      if (!Array.isArray(r?.titles)) throw new Error(r?.error || 'no answer');
+      notWanted = { who, no: new Set(r.titles), seen: new Set(r.seen || []) };
+    }
+    return notWanted;
+  },
+  async set(media, id, on, kind = 'no') {
+    const mine = await this.load();
+    const r = await api('/api/discover/not-interested' + userQuery(), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ media, id, on, kind }) });
+    if (!r?.ok) throw new Error(r?.error || 'not saved');
+    mine[kind][on ? 'add' : 'delete'](`${media}:${id}`);
+    const hide = mine.no.has(`${media}:${id}`) || mine.seen.has(`${media}:${id}`);
+    // The browser's own copy of Home still has it.
+    clearApiCache('/api/discover/home'); clearApiCache('/api/discover/not-interested');
+    // Hidden, not removed, so pressing it again brings the poster back.
+    document.querySelectorAll(`#homePerso .card[data-media="${media}"][data-id="${id}"]`).forEach((c) => { c.hidden = hide; c.style.display = hide ? 'none' : ''; });
+  }
+};
 const titleHelpers = {
+  notInterested,
   openRequestModal: (i) => openRequestModal(i),
   openPerson: (p) => openPerson(p),
   openDetail: (i) => openDetail(i),
   openAllTime: (from) => openAllTime(from),
+  openStreaming: (media, key) => openStreaming(media, key),
   tile: (m) => personTile(m),
   isAdmin: () => !!(bootstrapData && (bootstrapData.isAdmin || !bootstrapData.auth?.enabled)),
   normalize: (c, m) => normalize(c, m),

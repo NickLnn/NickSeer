@@ -25,6 +25,7 @@ import crypto from 'crypto';
 import { buildPersonView } from '../../server/services/personview.js';
 import { sumStorage } from '../../server/lib/quality.js';
 import { allTimeRank, allTimeTop } from '../../server/services/boxoffice.js';
+import { serviceRows, titleRanks } from '../../server/services/streamcharts.js';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -105,6 +106,10 @@ function makeItem(title, year, imdb, tmdb, media = 'movie') {
 }
 
 const rows = [];
+let sbHome = '';
+const sbNo = new Set();   // "Not interested"
+const sbSaw = new Set();  // "Seen it"
+let sbLikes = [];         // titles picked on Home
 
 // --real-art : fill the rows with real titles and artwork from TMDB instead of
 // the generated fixtures. For taking screenshots only. This is the ONE mode
@@ -527,6 +532,7 @@ function sbCollection(col, parts) {
 }
 // Same shape as server/routes/discover.js GET /:media/:id, from real TMDB data.
 // Nothing is asked of Plex, Radarr or Sonarr: odd ids are 'in the library'.
+const SB_LOGOS = { netflix: '/gkBLKY6aHLKHmlyUlZW21l6hW4X.png', disney: '/iLCmLLMD70OxdD9URgc9pHUpwV.png' };
 async function realDetail(media, id) {
   const d = await realTmdb.details(media, id), img = realTmdb.img, own = Number(id) % 2 === 1;
   const mini = (c) => ({ id: c.id, media, title: c.title || c.name, year: (c.release_date || c.first_air_date || '').slice(0, 4), overview: c.overview, poster: img(c.poster_path), backdrop: img(c.backdrop_path, 'w1280'), rating: c.vote_average });
@@ -539,6 +545,7 @@ async function realDetail(media, id) {
     plexUrl: own ? 'https://app.plex.tv/desktop' : null, libraryKey: own ? '7000001' : null, arrUrl: own ? 'http://127.0.0.1:7878/x' : null, arrKind: own ? (media === 'tv' ? 'sonarr' : 'radarr') : null,
     status: d.status, releaseDate: d.release_date || d.first_air_date, revenue: d.revenue, revenueRank: media === 'movie' ? await allTimeRank(d.external_ids?.imdb_id, d.revenue) : null, budget: d.budget, originalLanguage: d.original_language, spokenLanguages: d.spoken_languages,
     productionCountries: d.production_countries, productionCompanies: d.production_companies.map((c) => ({ id: c.id, name: c.name, logo: img(c.logo_path, 'w185') })),
+    streamRanks: (await titleRanks(media, id)).map((r) => ({ ...r, logo: SB_LOGOS[r.key] ? img(SB_LOGOS[r.key], 'original') : null })),
     seriesStatus: media === 'tv' ? (/end|cancel/i.test(d.status) ? 'ended' : 'continuing') : null, episodesTotal: d.number_of_episodes || null, episodesOwned: own ? 9 : null, episodePercent: own ? 47 : null,
     streamingService: net ? { key: 'network', name: net.name, logo: img(net.logo_path, 'w185') } : prov ? { key: 'x', name: prov.provider_name, logo: img(prov.logo_path, 'w185') } : null,
     seasons: (d.seasons || []).map((s) => ({ season_number: s.season_number, name: s.name, episode_count: s.episode_count, air_date: s.air_date || '' })),
@@ -610,8 +617,26 @@ function api(pathname, url, body, req) {
   }
   // Request counter, to prove prefetch + click share ONE detail request.
   if (pathname === '/api/sandbox/hits') return apiHits;
-  if (pathname === '/api/discover/home') return { rows, cold: false };
-  if (pathname === '/api/discover/rows') return { rows };
+  // ?home=cold on /api/sandbox/home: a person who has not watched anything yet.
+  if (pathname === '/api/sandbox/home') { sbHome = url.searchParams.get('mode') || ''; return { mode: sbHome }; }
+  if (pathname === '/api/discover/home') {
+    if (sbHome === 'cold' && !sbLikes.length) return { rows: [], cold: true, picks: 'ask' };
+    if (sbHome && sbHome !== 'cold') return { rows: [], cold: true, reason: sbHome === 'nobody' ? 'nobody' : undefined };
+    const kinds = [['Picked for you', 'picked'], ['Ready to watch', 'ready'], ['Because you watched Black Doves', 'because'], ['Because you watched Paper Tiger', 'because']];
+    const mine = rows.slice(2).concat(rows.slice(0, 2)).slice(0, 4);
+    return { cold: false, picks: sbLikes.length ? 'change' : undefined, rows: mine.map((r, i) => ({ title: kinds[i][0], kind: kinds[i][1], items: r.items.filter((c) => !sbNo.has(`${c.media}:${c.id}`) && !sbSaw.has(`${c.media}:${c.id}`)) })) };
+  }
+  if (pathname === '/api/discover/rows') return { rows: rows.slice(0, 2).map((r, i) => ({ ...r, title: ['Trending Movies', 'Trending Series'][i] })) };
+  if (pathname === '/api/discover/likes') {
+    if (req.method !== 'POST') return { picked: sbLikes, titles: rows.slice(0, 4).flatMap((r) => r.items.slice(0, 10)).map((i) => ({ media: i.media, id: i.id, title: i.title, year: i.year, poster: i.poster })) };
+    if (body.later) sbHome = ''; else sbLikes = body.titles;
+    return { ok: true };
+  }
+  if (pathname === '/api/discover/not-interested') {
+    if (req.method !== 'POST') return { titles: [...sbNo], seen: [...sbSaw] };
+    (body.kind === 'seen' ? sbSaw : sbNo)[body.on === false ? 'delete' : 'add'](`${body.media}:${body.id}`);
+    return { ok: true };
+  }
   // renderCategory() reads trend.movies / trend.tv, and the IMDb rail is a
   // Top *250* — the Movies/TV tabs are far heavier than Home, which is where
   // Nick reports the page seizing up. Match that shape.
@@ -708,6 +733,11 @@ function api(pathname, url, body, req) {
     gluetun: { vpn: 'running', ip: '203.0.113.9', city: 'Zurich', country: 'Switzerland' },
     sabnzbd: { count: 2, totalSpeed: '42.1 MB/s', slots: [{ name: 'Sandbox.Movie.2026.2160p', percent: 64, timeLeft: '0:04:12' }, { name: 'Sandbox.Show.S02E05.1080p', percent: 12, timeLeft: '0:11:40' }] }
   };
+  if (pathname === '/api/discover/streaming' && REAL_ART && realTmdb) {
+    const media = url.searchParams.get('media') === 'tv' ? 'tv' : 'movie';
+    return serviceRows(media).then(({ rows }) => ({ rows: rows.map((r) => ({ title: `${r.label} · Top 10`, kind: media, brand: r.key, source: r.source, week: r.week, country: r.country,
+      items: r.items.map((c) => ({ id: c.id, media, title: c.title || c.name, year: (c.release_date || c.first_air_date || '').slice(0, 4), poster: realTmdb.img(c.poster_path), backdrop: realTmdb.img(c.backdrop_path, 'w1280'), rating: c.vote_average, rank: c.rank })) })) })).catch((e) => ({ rows: [], error: e.message }));
+  }
   if (pathname === '/api/discover/streaming') return { rows: [
     { title: 'Netflix · Top 10', brand: 'netflix', items: allItems.slice(0, 10) },
     { title: 'Disney+ · Top 10', brand: 'disney', items: allItems.slice(5, 15) }
@@ -868,7 +898,7 @@ function api(pathname, url, body, req) {
       imdb: { movieListId: '8647021', tvListId: '' },
       boxoffice: { source: 'bom', area: '' },
       ai: { provider: 'none', openaiApiKey: '', openaiModel: 'gpt-4o-mini', ollamaUrl: '', ollamaModel: 'llama3.1', ollamaEmbedModel: 'nomic-embed-text' },
-      recommendation: { level: 1, historyDepth: 300, dedupeSeries: true },
+      recommendation: { level: 1, historyMonths: 12 },
       cache: { ttlHours: 24 },
       auth: { enabled: false, secret: '', users: [], approvals: false },
       plexAuth: { enabled: false, clientId: '' },

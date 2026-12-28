@@ -43,7 +43,7 @@ function ensureIntegrationSecrets() {
     if (patch.api) console.log('  │   - the API key Requestrr / Overseerr clients send (X-Api-Key)');
     if (patch.webhook) console.log('  │   - the token for the Radarr + Sonarr "On Import" webhook URL');
     console.log('  │');
-    console.log('  │ Copy them from Settings -> Requestrr Mock API (admin only),');
+    console.log('  │ Copy them from Settings -> Requestrr (admin only),         ');
     console.log('  │ where they can also be regenerated.');
     console.log('  └────────────────────────────────────────────────────────────');
     console.log('');
@@ -197,6 +197,7 @@ async function prewarm(reason) {
     ['discover/rows:movie', () => fetch(`${base}/api/discover/rows?media=movie`, { headers: { 'x-api-key': key, 'x-nickseer-warm': '1' } })],
     ['discover/rows:tv', () => fetch(`${base}/api/discover/rows?media=tv`, { headers: { 'x-api-key': key, 'x-nickseer-warm': '1' } })],
     ['discover/streaming:movie', () => fetch(`${base}/api/discover/streaming?media=movie`, { headers: { 'x-api-key': key, 'x-nickseer-warm': '1' } })],
+    ['discover/streaming:tv', () => fetch(`${base}/api/discover/streaming?media=tv`, { headers: { 'x-api-key': key, 'x-nickseer-warm': '1' } })],
     // Home reads the recommendation engine, which was the ONE cache key the
     // warm-up never populated — so the first visitor of the day still waited
     // out the full per-user fan-out while the curated rows were already warm.

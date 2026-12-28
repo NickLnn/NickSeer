@@ -68,6 +68,7 @@ export async function history(length = 300, userIdentifier) {
     grandparentTitle: r.grandparent_title,
     year: r.year,
     ratingKey: r.rating_key,
+    showKey: r.grandparent_rating_key,
     watched: r.watched_status,
     percentComplete: r.percent_complete,
     date: r.date,

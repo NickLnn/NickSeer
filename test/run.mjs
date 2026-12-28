@@ -368,7 +368,6 @@ await test('malformed tokens are rejected without throwing', () => {
 // --- Search people + taste profile ------------------------------------------
 {
   const { pickPeople } = await import('../server/services/personview.js');
-  const { buildTasteProfile } = await import('../server/recommend/engine.js');
   const who = (id, name, popularity, votes, o = {}) => ({ id, name, popularity, profile_path: '/p.jpg', known_for_department: 'Acting', known_for: [{ title: 'X', vote_count: votes }], ...o });
 
   await test('people search keeps known people and drops unknown namesakes', async () => {
@@ -380,16 +379,106 @@ await test('malformed tokens are rejected without throwing', () => {
     assert.equal(pickPeople([who(3, 'Yorgos Lanthimos', 2.5, 20000)], 'Λάνθιμος').length, 1);
     assert.equal(pickPeople(undefined, 'x').length, 0);
   });
-  await test('taste: a show watched last night outranks an equal one from months ago', async () => {
-    const now = 1.8e12, ago = (d) => now / 1000 - d * 86400;
-    const t = buildTasteProfile([
-      { grandparentTitle: 'New', percentComplete: 21, watched: 0, date: ago(0.5) },
-      { grandparentTitle: 'New', percentComplete: 100, watched: 1, date: ago(0.6) },
-      { grandparentTitle: 'Old', percentComplete: 100, watched: 1, date: ago(90) },
-      { grandparentTitle: 'Old', percentComplete: 100, watched: 1, date: ago(91) }
-    ], { dedupeSeries: true, now });
-    assert.ok(t.get('new') > 1, 'a half-watched latest episode must not sink the show');
-    assert.ok(t.get('new') > t.get('old')); assert.ok(t.get('old') >= 0.3);
+}
+
+// --- Home: one person's own suggestions ---------------------------------------
+{
+  const E = await import('../server/recommend/engine.js');
+  const S = await import('../server/services/tastestore.js');
+  const { pickAccount } = await import('../server/services/plex.js');
+  const now = 1.8e12, ago = (d) => now / 1000 - d * 86400;
+  const ep = (show, d, o = {}) => ({ type: 'show', grandparentTitle: show, title: 'x', percentComplete: 100, watched: 1, date: ago(d), showKey: 7, year: 2024, ...o });
+  const film = (title, d, o = {}) => ({ type: 'movie', title, year: 2024, percentComplete: 100, watched: 1, date: ago(d), ratingKey: 9, ...o });
+
+  await test('home: Plex history is only ever looked up for that person', async () => {
+    const acc = [{ id: 1, name: 'Owner' }, { id: 55, name: 'Maria' }, { id: 66, name: 'Kid' }];
+    assert.equal(pickAccount(acc, { plexId: '55', name: 'Other name' }), 55);
+    assert.equal(pickAccount(acc, { plexId: '999', name: 'owner' }), 1, 'the owner is number 1 in Plex history');
+    assert.equal(pickAccount(acc, { plexId: '999', name: 'Maria' }), null, 'same name, other person');
+    assert.equal(pickAccount(acc, { name: 'maria' }), 55);
+    assert.equal(pickAccount(acc, { name: 'New friend' }), null); assert.equal(pickAccount(acc, { name: '' }), null);
+  });
+  await test('home: the latest thing watched leads, old favourites still count', async () => {
+    const t = E.titlesOf([ep('New', 0.5, { percentComplete: 21, watched: 0 }), ep('New', 0.6), ep('Old', 90), ep('Old', 91), film('Old', 200)], { now });
+    assert.deepEqual(t.map((x) => x.media + x.title), ['tvNew', 'tvOld', 'movieOld'], 'a film and a series with one name stay apart');
+    assert.ok(t[0].weight > 0.95, 'a half-watched latest episode must not sink the show'); assert.ok(t[2].weight >= 0.25);
+  });
+  await test('home: episodes count as one title, music does not count, half-seen films are not taste', async () => {
+    const t = E.titlesOf([...Array.from({ length: 86 }, (_, i) => ep('Long', i + 1)), { type: 'track', title: 'Song', date: ago(1) }, film('Dropped', 1, { percentComplete: 20, watched: 0 }), film('Liked', 2)], { now });
+    assert.equal(t.length, 3); assert.equal(t.find((x) => x.title === 'Long').plays, 86);
+    assert.deepEqual(E.pickSeeds(t, { now }).map((x) => x.title).sort(), ['Liked', 'Long']);
+  });
+  await test('home: long series do not push films out, and older titles take turns', async () => {
+    const list = [...Array.from({ length: 40 }, (_, i) => [ep('S' + i, i), ep('S' + i, i)]).flat(), ...Array.from({ length: 40 }, (_, i) => film('F' + i, i))];
+    const t = E.titlesOf(list, { now });
+    const d1 = E.pickSeeds(t, { now, salt: 'a' }), again = E.pickSeeds(t, { now, salt: 'a' }), d2 = E.pickSeeds(t, { now, salt: 'b' });
+    assert.equal(d1.length, 24); assert.ok(d1.filter((x) => x.media === 'movie').length >= 8);
+    const names = (l) => l.map((x) => x.title).join();
+    assert.equal(names(d1), names(again)); assert.notEqual(names(d1), names(d2));
+  });
+  await test('home: a film is matched by name and year, never by the first similar name', async () => {
+    const hits = [{ id: 1, title: 'Captain America: Civil War', release_date: '2016-04-27' }, { id: 2, title: 'Civil War', release_date: '2024-04-10' }];
+    assert.equal(E.chooseMatch(hits, { media: 'movie', title: 'Civil War', year: 2024 }).id, 2);
+    assert.equal(E.chooseMatch(hits.slice(0, 1), { media: 'movie', title: 'Civil War', year: 2024 }), null);
+    assert.equal(E.chooseMatch([{ id: 3, name: 'Power', first_air_date: '2026-01-01' }, { id: 4, name: 'Power', first_air_date: '2014-06-07' }], { media: 'tv', title: 'Power', year: 0, seenYear: 2017 }).id, 4);
+  });
+  await test('home: nothing already watched comes back, namesakes do', async () => {
+    const t = E.titlesOf([film('The Game', 5, { year: 1997, ratingKey: 1 }), ep('Σασμός', 5, { showKey: 2 }), ep('Opened', 1, { percentComplete: 3, watched: 0, showKey: 3 })], { now });
+    const s = E.seenIndex(t, new Map([['1', { media: 'movie', id: 2649 }]]));
+    assert.ok(s.has({ media: 'movie', id: 2649 })); assert.ok(s.has({ media: 'movie', id: 5, title: 'The Game', release_date: '1997-09-12' }));
+    assert.ok(!s.has({ media: 'tv', id: 6, name: 'The Game', first_air_date: '2014-01-01' }));
+    assert.ok(!s.has({ media: 'movie', id: 7, title: 'The Game', release_date: '2010-01-01' }));
+    assert.ok(s.has({ media: 'tv', id: 8, name: 'Σασμός', first_air_date: '2021-01-01' }));
+    assert.ok(!s.has({ media: 'tv', id: 9, name: 'Opened', first_air_date: '2024-01-01' }), 'opened by accident');
+    assert.ok(s.has({ media: 'tv', id: 10, name: 'Other' }, 2), 'by its Plex number');
+  });
+  await test('home: weak, unreleased and wrong-kind titles are left out', async () => {
+    const c = { poster_path: '/p', release_date: '2015-01-01', vote_count: 500, vote_average: 7 };
+    assert.ok(E.goodEnough(c, { now }));
+    for (const bad of [{ poster_path: null }, { vote_count: 20 }, { vote_average: 5.5 }, { release_date: '2099-01-01' }, { release_date: '' }]) assert.ok(!E.goodEnough({ ...c, ...bad }, { now }), JSON.stringify(bad));
+    const f = E.tasteFilter([{ genre_ids: [18, 80], weight: 1 }, { genre_ids: [18], weight: 1 }]);
+    assert.ok(f.allows({ genre_ids: [80] })); assert.ok(!f.allows({ genre_ids: [16, 18] }), 'cartoons only for people who watch them');
+    assert.ok(f.fit({ genre_ids: [18] }) > f.fit({ genre_ids: [35] }));
+  });
+  await test('home: picks mix films and series, and no single title fills the row', async () => {
+    const mk = (media, n, from) => Array.from({ length: n }, (_, i) => ({ media, id: media + from + i, _from: [from] }));
+    const r = E.mixed([...mk('tv', 30, 'A'), ...mk('tv', 30, 'B'), ...mk('movie', 30, 'C'), ...mk('movie', 30, 'D')], 20, 0.1);
+    assert.equal(r.length, 20); assert.ok(r.filter((c) => c.media === 'movie').length >= 6);
+    assert.ok(['A', 'B', 'C', 'D'].every((x) => r.filter((c) => c._from[0] === x).length <= 10));
+    assert.equal(E.mixed(mk('tv', 30, 'A'), 20, 0.5).length, 20, 'one title only still fills the row');
+  });
+  await test('home: a title passed over for days rests, then may return', async () => {
+    let e; for (let d = 100; d < 106; d++) e = S.nextShown(S.nextShown(e, d), d);
+    assert.deepEqual(e, [6, 105]);
+    assert.equal(S.restFactor([1, 100], 100), 1); assert.ok(S.restFactor([1, 100], 101) < 0.7, 'the next day others come first');
+    assert.ok(S.restFactor(e, 106) < 0.15); assert.equal(S.restFactor(e, 120), 1);
+    assert.equal(S.restFactor([2, 101], 101), S.restFactor([1, 100], 101), 'the page stays the same during the day');
+    const pool = E.scorePool([{ seed: { media: 'movie', title: 'X', weight: 1 }, recs: [{ id: 1, vote_count: 900, vote_average: 7 }, { id: 2, vote_count: 900, vote_average: 7 }], sims: [] }], { fit: () => 1 }, (k) => (k === 'movie:1' ? 0.2 : 1));
+    assert.deepEqual(pool.map((c) => c.id), [2, 1]);
+  });
+  await test('ready to watch: what Plex marked as watched is never offered, even without any play', async () => {
+    const t = E.withMarks(E.titlesOf([film('Peeked', 1, { ratingKey: 5, percentComplete: 2, watched: 0 })], { now }), { watched: [
+      { media: 'movie', title: 'Scarface', year: 1983, key: '1', done: 2, rating: 8 }, { media: 'tv', title: '24', year: 2001, key: '2', done: 204, rating: 0 },
+      { media: 'movie', title: 'Paused', year: 2020, key: '3', done: 0, rating: 0 }, { media: 'movie', title: 'Bad', year: 2020, key: '4', done: 1, rating: 2 }, { media: 'movie', title: 'Peeked', year: 2024, key: '5', done: 1, rating: 0 }] });
+    const s = E.seenIndex(t);
+    for (const k of ['1', '2', '3', '4', '5']) assert.ok(s.has({ media: 'movie', id: 999, title: 'zz' }, k), 'library item ' + k);
+    assert.ok(s.has({ media: 'movie', id: 111, title: 'Scarface', release_date: '1983-12-08' })); assert.ok(!s.has({ media: 'movie', id: 877, title: 'Scarface', release_date: '1932-04-09' }));
+    assert.ok(!s.has({ media: 'movie', id: 1, title: 'New' }, '77'));
+    const seeds = E.pickSeeds(t, { now }).map((x) => x.title); assert.ok(seeds.includes('Scarface')); assert.ok(!seeds.includes('Bad'), 'one or two stars is not taste');
+    assert.equal(E.withMarks(t, null), t);
+  });
+  await test('taste: requests, picks and watchlist count for their own person only', async () => {
+    const ms = now, rq = (by, id, o = {}) => ({ by, media: 'movie', tmdbId: id, title: 'T' + id, at: ms - 86400000, ...o });
+    const r = E.signalsFrom({ likes: [{ media: 'movie', id: 1, title: 'T1', at: ms }], requests: [rq('Maria', 1), rq('maria', 2), rq('Nick', 3), rq('Maria', 4, { viaAdmin: 'Nick' }), rq('Maria', 5, { at: ms - 500 * 86400000 })], listed: [{ media: 'tv', id: 2, title: 'S' }] }, 'Maria', { now: ms });
+    assert.deepEqual(r.map((x) => x.via + x.media + x.id), ['likemovie1', 'requestmovie2', 'watchlisttv2']);
+    assert.ok(r[0].weight > r[1].weight && r[1].weight > r[2].weight);
+    const saw = Array.from({ length: 40 }, (_, i) => 'movie:' + (i + 1)), pick = (salt) => E.signalsFrom({ seen: saw }, 'Maria', { now: ms, salt }).map((x) => x.id);
+    assert.equal(pick('a').length, 6, 'a long list of "Seen it" does not take over'); assert.deepEqual(pick('a').slice(0, 3), [40, 39, 38]); assert.notDeepEqual(pick('a'), pick('b'));
+    assert.deepEqual(E.signalsFrom({ seen: ['tv:7'], likes: [{ media: 'tv', id: 7, title: 'T', at: ms }] }, 'Maria', { now: ms }).map((x) => x.via), ['like']);
+    assert.deepEqual(E.signalsFrom({ requests: [rq('', 1), rq(undefined, 2)] }, '', { now: ms }), [], 'nobody signed in');
+  });
+  await test('not interested: only real titles are accepted', async () => {
+    for (const [m, i] of [['person', 1], ['movie', '1x'], ['movie', ''], ['tv', '__proto__']]) assert.throws(() => S.setNotInterested('nobody-here', m, i, true));
   });
 }
 
@@ -997,6 +1086,50 @@ await test('malformed tokens are rejected without throwing', () => {
       assert.equal(await bo.allTimeRank('tt1002', 2e9), 4); assert.equal(calls, 3);
       assert.equal(await bo.allTimeRank('tt1002', 2e9), 4); assert.equal(calls, 3);
     } finally { globalThis.fetch = saved; console.warn = warn; cache.del('boxoffice:alltime:v2'); }
+  });
+}
+
+// --- streaming charts ---------------------------------------------------------
+{
+  const sc = await import('../server/services/streamcharts.js');
+  const tmdb = (await import('../server/services/tmdb.js')).default;
+  const head = 'country_name\tcountry_iso2\tweek\tcategory\tweekly_rank\tshow_title\tseason_title\tcumulative_weeks_in_top_10';
+  const l = (c, w, cat, n, t) => `${c === 'GR' ? 'Greece' : 'X'}\t${c}\t${w}\t${cat}\t${n}\t${t}\tN/A\t1`;
+  const file = [head, l('FR', '2026-12-20', 'Films', 1, 'Autre'), l('GR', '2026-12-20', 'Films', 2, 'Café & Co'), l('GR', '2026-12-20', 'Films', 1, 'One'),
+    l('GR', '2026-12-20', 'TV', 3, 'Show'), l('GR', '2026-12-20', 'TV', 4, 'Show'), l('GR', '2026-12-13', 'Films', 1, 'Old'), l('HK', '2026-12-20', 'Films', 1, 'After')].join('\n');
+  // Small pieces, so lines and the two bytes of "é" are cut in half.
+  const pieces = (txt, n = 7) => { const b = Buffer.from(txt); const o = []; for (let i = 0; i < b.length; i += n) o.push(b.subarray(i, i + n)); return o; };
+  await test('Netflix chart: newest week of one country, seasons joined, stops early', async () => {
+    let read = 0; const all = pieces(file + '\n' + 'x'.repeat(5000));
+    async function* feed() { for (const p of all) { read++; yield p; } }
+    assert.deepEqual(await sc.readChart(feed(), 'GR'), { week: '2026-12-20', country: 'Greece', movie: [{ rank: 1, title: 'One' }, { rank: 2, title: 'Café & Co' }], tv: [{ rank: 3, title: 'Show' }] });
+    assert.ok(read < all.length);
+    assert.equal(await sc.readChart(pieces(file), 'ZZ'), null);
+    await assert.rejects(sc.readChart(pieces('<html>\nno'), 'GR'), /changed/);
+  });
+  await test('Netflix chart: a title is matched by name and country, or left out', async () => {
+    const saved = { search: tmdb.search, prov: tmdb.titleProviders }; let hits = [], on = [];
+    tmdb.search = async () => ({ results: hits });
+    tmdb.titleProviders = async (m, id) => ({ results: on.includes(id) ? { GR: { flatrate: [{ provider_name: 'Netflix' }] } } : {} });
+    const id = async (t) => (await sc.matchTitle(t, 'movie', 'GR'))?.id ?? null;
+    try {
+      hits = [{ id: 1, title: 'From' }, { id: 2, title: 'From' }]; on = [2]; assert.equal(await id('From'), 2);
+      on = []; assert.equal(await id('From'), null);
+      hits = [{ id: 3, title: 'Cafe and Co' }]; assert.equal(await id('Café & Co'), 3);
+      hits = [{ id: 4, title: 'How the Grinch Stole Christmas' }, { id: 5, title: 'The Grinch' }]; on = [4, 5]; assert.equal(await id("Dr. Seuss' The Grinch"), 5);
+      on = [4]; assert.equal(await id("Dr. Seuss' The Grinch"), null);
+    } finally { tmdb.search = saved.search; tmdb.titleProviders = saved.prov; }
+  });
+  await test('Netflix chart: kept while the site is down, not fetched again before a new week', async () => {
+    const saved = globalThis.fetch, warn = console.warn; let calls = 0, down = false; console.warn = () => {};
+    const week = new Date(Date.now() - 2 * 86400000).toISOString().slice(0, 10);
+    globalThis.fetch = async () => { calls++; if (down) throw new Error('down'); return { ok: true, body: pieces([head, l('GR', week, 'Films', 1, 'One')].join('\n')) }; };
+    try {
+      sc.resetCharts(); down = true;
+      assert.equal(await sc.netflixChart('GR'), null); assert.equal(await sc.netflixChart('GR'), null); assert.equal(calls, 1);
+      sc.resetCharts(); down = false;
+      assert.equal((await sc.netflixChart('GR')).week, week); assert.equal((await sc.netflixChart('GR')).week, week); assert.equal(calls, 2);
+    } finally { globalThis.fetch = saved; console.warn = warn; sc.resetCharts(); }
   });
 }
 

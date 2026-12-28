@@ -12,6 +12,9 @@ import { el, api, toast } from './util.js';
 const TMDB = 'https://image.tmdb.org/t/p/';
 const icon = (d) => `<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 const I_FILES = icon('<path d="M2.5 4h11M2.5 8h11M2.5 12h7"/>');
+const pic = (d) => `<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const I_NO = pic('<path class="fill" d="M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z"/><path d="M17 14V2"/>');
+const I_SEEN = pic('<path d="M2.2 12.3a1 1 0 0 1 0-.7 10.7 10.7 0 0 1 19.6 0 1 1 0 0 1 0 .7 10.7 10.7 0 0 1-19.6 0"/><circle cx="12" cy="12" r="3"/>');
 const I_SHARE = icon('<path d="M8 10V2M5 4.6 8 1.8l3 2.8M3 8.5V14h10V8.5"/>');
 const I_CHECK = icon('<path d="M3 8.5 6.5 12 13 4.5"/>');
 
@@ -48,6 +51,19 @@ function art(url, widths, sizes, attrs = {}) {
   const set = p ? widths.map(([w, px]) => `${TMDB}${w}${p} ${px}w`).join(', ') : null;
   return el('img', { src: p ? `${TMDB}${widths[0][0]}${p}` : url, srcset: set, sizes: set ? sizes : null, alt: '', decoding: 'async', ...attrs });
 }
+
+// Its place in the services' lists. "Top 10" is a service's own chart (Netflix
+// publishes one); "Popular" is TMDB's order for the others. Opens that list.
+const ranks = (d, source, h) => {
+  const list = (d.streamRanks || []).filter((r) => r.source === source && r.rank >= 1 && r.rank <= 10);
+  return list.length ? el('span', { class: 'tp-tops' }, list.map((r) => {
+    const label = `Number ${r.rank} ${source === 'netflix' ? `in the ${r.name} Top 10 for ${r.country}` : `by popularity on ${r.name}`}. Show the list`;
+    return el('button', { class: 'tp-top', type: 'button', 'data-nav': '', title: label, 'aria-label': label, onclick: () => h.openStreaming(d.media, r.key) }, [
+      r.logo ? el('img', { src: r.logo.replace('/original/', '/w92/'), alt: '', width: '22', height: '22', decoding: 'async', onerror: (e) => e.target.replaceWith(el('span', {}, r.name)) }) : el('span', {}, r.name),
+      el('b', {}, '#' + r.rank)
+    ]);
+  })) : null;
+};
 
 // A studio, network or streaming logo. Most are dark artwork made for white
 // paper; TMDB can return them in white, which is what this page needs. App
@@ -91,11 +107,17 @@ export function renderTitlePage(cardEl, d, item, h, { loading = false } = {}) {
     if (img.complete && img.naturalWidth) show();
     hero.appendChild(img);
   }
+  // On the picture on wide screens; beside the studio logo on a phone, so the
+  // picture stays clear. CSS shows one of the two.
+  let trailerBtn = null;
   if (d.trailerKey) {
-    hero.appendChild(el('button', { class: 'tp-play', type: 'button', 'data-nav': '', html: LOGO.youtube + '<span>Play trailer</span>', onclick: () => {
+    const play = () => {
       hero.classList.add('playing');
       hero.replaceChildren(el('iframe', { src: `https://www.youtube.com/embed/${encodeURIComponent(d.trailerKey)}?autoplay=1&rel=0&playsinline=1`, title: `${d.title} trailer`, allow: 'accelerometer; autoplay; encrypted-media; gyroscope; picture-in-picture; fullscreen', allowfullscreen: '' }));
-    } }));
+      hero.scrollIntoView({ block: 'nearest' });
+    };
+    hero.appendChild(el('button', { class: 'tp-play', type: 'button', 'data-nav': '', html: LOGO.youtube + '<span>Play trailer</span>', onclick: play }));
+    trailerBtn = el('button', { class: 'tp-trailer', type: 'button', 'data-nav': '', 'aria-label': 'Play trailer', html: LOGO.youtube + '<span>Trailer</span>', onclick: play });
   }
 
   // ---- title, facts line, scores
@@ -108,8 +130,12 @@ export function renderTitlePage(cardEl, d, item, h, { loading = false } = {}) {
   const seasons = (d.seasons || []).filter((s) => s.season_number > 0);
   const aired = seasons.filter((s) => s.episode_count > 0).length;
   const service = d.streamingService ? brandLogo(d.streamingService, 'svc', !tv) : null;
-  const head = el('div', { class: 'tp-head' }, [
-    el('div', { class: 'tp-title' }, [el('h2', {}, d.title || ''), service]),
+  // On a phone the poster sits here, over the edge of the picture; the side
+  // column has its own for wide screens. Whichever is hidden never downloads.
+  const mini = d.poster ? art(d.poster, [['w185', 185], ['w342', 342], ['w500', 500], ['w780', 780]], '(min-width: 600px) 160px, 116px', { class: 'tp-mini', alt: `${d.title} poster`, loading: 'lazy' }) : null;
+  const head = el('div', { class: 'tp-head' + (mini ? ' with-poster' : '') + ((d.title || '').length > 26 ? ' long' : '') }, [
+    mini,
+    el('div', { class: 'tp-title' }, [el('h2', {}, d.title || ''), service, trailerBtn]),
     el('div', { class: 'tp-meta' }, [
       ...[d.year, tv ? (aired ? `${aired} season${aired === 1 ? '' : 's'}` : 'Series') : (runtime(d.runtime) || 'Movie'), (d.genres || []).slice(0, 3).join(', ')].filter(Boolean).map((t) => el('span', {}, String(t))),
       loading ? ghost('width:120px') : null,
@@ -123,6 +149,19 @@ export function renderTitlePage(cardEl, d, item, h, { loading = false } = {}) {
 
   // ---- actions
   const actions = el('div', { class: 'tp-acts' });
+  let marks = null; // { no, seen }: null = not known yet, no buttons
+  // Which of the two buttons belong here. They answer a suggestion, so only on
+  // titles opened from the person's own rows (from: 'mine'); "Seen it" also from
+  // the IMDb top lists (from: 'imdb'). A title already marked always has its
+  // button, or a mistake could not be undone.
+  let can = {};
+  async function flip(kind) {
+    const on = !marks[kind];
+    marks[kind] = on; drawActions();
+    actions.querySelector('.tp-' + kind)?.focus({ preventScroll: true });
+    try { await h.notInterested.set(d.media, d.id, on, kind); toast(!on ? 'It can be suggested again' : kind === 'seen' ? 'Marked as seen' : 'We won\'t suggest it again', 'ok'); }
+    catch { marks[kind] = !on; drawActions(); toast('Could not save it, try again', 'bad'); }
+  }
   function drawActions() {
     const out = [];
     const files = d.libraryKey && window.openLibraryInfo ? () => window.openLibraryInfo({ key: d.libraryKey, media: d.media, title: d.title, year: d.year, poster: d.poster, backdrop: d.backdrop }) : null;
@@ -143,11 +182,16 @@ export function renderTitlePage(cardEl, d, item, h, { loading = false } = {}) {
         catch (e) { if (e && e.name !== 'AbortError') toast('Could not share', 'bad'); }
       } }));
     }
+    if (!loading && marks) {
+      if (can.seen) out.push(el('button', { class: 'tp-btn tp-seen', type: 'button', 'data-nav': '', 'aria-pressed': String(marks.seen), title: marks.seen ? 'Press to undo' : 'I watched it somewhere else', html: I_SEEN + 'Seen it', onclick: () => flip('seen') }));
+      if (can.no) out.push(el('button', { class: 'tp-btn tp-no', type: 'button', 'data-nav': '', 'aria-pressed': String(marks.no), title: marks.no ? 'Press to allow it again' : 'Never suggest this to me again', html: I_NO + 'Not interested', onclick: () => flip('no') }));
+    }
     // One button left over in the two-column row: let it have the whole row.
-    if (out.length === 2) out[1].classList.add('wide');
+    if (out.length % 2 === 0) out[out.length - 1].classList.add('wide');
     actions.replaceChildren(...out);
   }
   drawActions();
+  if (!loading) h.notInterested.load().then((m) => { const k = `${d.media}:${d.id}`; marks = { no: m.no.has(k), seen: m.seen.has(k) }; can = { no: item.from === 'mine' || marks.no, seen: ['mine', 'imdb'].includes(item.from) || marks.seen }; drawActions(); }).catch(() => { /* no buttons then */ });
 
   // ---- facts
   const link = (href, logo, label) => (webUrl(href) ? el('a', { class: 'tp-link', href, target: '_blank', rel: 'noopener noreferrer', 'data-nav': '', title: label, 'aria-label': label, html: logo }) : null);
@@ -156,6 +200,8 @@ export function renderTitlePage(cardEl, d, item, h, { loading = false } = {}) {
   const studios = companies.some((c) => c.logo) ? companies.filter((c) => c.logo).slice(0, 2) : companies.slice(0, 1);
   const eps = d.episodesTotal ? (d.episodePercent >= 100 ? `All ${d.episodesTotal} episodes` : `${d.episodesOwned || 0} of ${d.episodesTotal} episodes`) : 'In library';
   const rows = loading ? [] : [
+    ['Top 10', ranks(d, 'netflix', h)],
+    ['Popular', ranks(d, 'tmdb', h)],
     ['Library', d.inLibrary ? ownTag(tv ? eps : 'In library') : null],
     ['Status', tv ? (d.seriesStatus === 'ended' ? 'Ended' : d.seriesStatus === 'continuing' ? 'Continuing' : d.status) : d.status],
     [tv ? 'First aired' : 'Release', day(d.releaseDate)],

@@ -55,7 +55,7 @@ function paint(pane, d) {
     if (r.ok) { toast(done(r), 'ok'); paint(pane, r); }
     else { btn.disabled = false; btn.textContent = label; toast(r.error || 'No answer from NickSeer', 'bad'); }
   };
-  pane.querySelector('#wlAll')?.addEventListener('click', () => boxes().forEach((b) => { b.checked = true; }));
+  pane.querySelector('#wlAll')?.addEventListener('click', () => boxes().forEach((b) => { b.checked = true; b.dispatchEvent(new Event('change', { bubbles: true })); }));
   pane.querySelector('#wlSave').addEventListener('click', (e) => {
     const enabled = pane.querySelector('#wlOn').checked;
     const people = boxes().filter((b) => b.checked).map((b) => b.value);

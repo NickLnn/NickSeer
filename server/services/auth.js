@@ -13,6 +13,7 @@ import crypto from 'crypto';
 import { load, update } from '../config.js';
 import passkey from './passkey.js';
 import push from './push.js';
+import taste from './tastestore.js';
 
 const TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -245,6 +246,7 @@ export function deleteUser(username) {
   let passkeys = 0, devices = 0;
   try { passkeys = passkey.removeAll({ username: name }).removed || 0; } catch (e) { console.warn('[auth] passkey cleanup failed:', e.message); }
   try { devices = push.removeAllFor(name); } catch (e) { console.warn('[auth] push cleanup failed:', e.message); }
+  try { taste.forget(name); } catch (e) { console.warn('[auth] suggestions cleanup failed:', e.message); }
   if (passkeys || devices) console.log(`[auth] deleted "${name}": removed ${passkeys} passkey(s), ${devices} push device(s)`);
   return { ok: true, passkeys, devices };
 }

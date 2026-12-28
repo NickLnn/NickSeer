@@ -9,8 +9,10 @@ import omdb from '../services/omdb.js';
 import plex from '../services/plex.js';
 import arr from '../services/arr.js';
 import boxoffice from '../services/boxoffice.js';
+import streamcharts from '../services/streamcharts.js';
 import tautulli from '../services/tautulli.js';
 import engine from '../recommend/engine.js';
+import store from '../services/tastestore.js';
 import { aiRerank } from '../recommend/ai.js';
 import { load, update } from '../config.js';
 import { cached, TTL_DAY, TTL_HOUR } from '../lib/cache.js';
@@ -69,7 +71,29 @@ function viewAs(req) {
   return self;
 }
 
-router.get('/home', async (req, res) => { try { const userId = viewAs(req) || req.query.userId; res.json(await engine.recommend({ userId, force: isForce(req) })); } catch (e) { res.status(200).json({ error: e.message, rows: [] }); } });
+router.get('/home', async (req, res) => { try { const userId = viewAs(req) || req.query.userId; const r = await engine.recommend({ userId, force: isForce(req) }); res.json(r); if (!req.isWarm) engine.noteHome(userId, r); } catch (e) { res.status(200).json({ error: e.message, rows: [] }); } });
+// "Not interested": one person's own list. Same person rule as Home.
+const personFor = (req) => viewAs(req) || req.query.userId || '';
+router.get('/not-interested', (req, res) => { const who = personFor(req); res.json({ titles: [...store.notInterested(who)], seen: [...store.seenElsewhere(who)] }); });
+router.post('/not-interested', (req, res) => {
+  const { media, id, on, kind } = req.body || {};
+  // kind 'seen' = "Seen it": watched somewhere Plex does not know about.
+  try { store[kind === 'seen' ? 'setSeen' : 'setNotInterested'](personFor(req), media, id, on !== false); res.json({ ok: true }); }
+  catch (e) { res.status(400).json({ error: e.message }); }
+});
+// Titles a person says they like, for a Home of their own from the first day.
+router.get('/likes', async (req, res) => {
+  try { res.json({ picked: store.likes(personFor(req)), titles: await engine.titlesToPick() }); }
+  catch (e) { res.status(200).json({ error: e.message, titles: [] }); }
+});
+router.post('/likes', (req, res) => {
+  const who = personFor(req);
+  try {
+    if (req.body?.later) store.stopAsking(who);
+    else { store.setLikes(who, req.body?.titles); engine.forgetRows(who); }
+    res.json({ ok: true });
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
 
 router.get('/rows', async (req, res) => {
   const media = req.query.media === 'tv' ? 'tv' : 'movie';
@@ -102,28 +126,11 @@ async function buildCuratedRows(media = 'movie') {
 router.get('/streaming', async (req, res) => {
   const media = req.query.media === 'tv' ? 'tv' : 'movie';
   try {
-    const data = await cached(`streaming:${media}`, TTL_DAY, async () => {
-      const uniqueProviders = Array.from(new Map(tmdb.STREAMING.map((s) => [s.key, s])).values());
-      const settled = await Promise.allSettled(uniqueProviders.map((s) => tmdb.topByProvider(s.key, media, 10)));
-      const rows = [];
-      const seen = new Set();
-      settled.forEach((r, i) => {
-        if (r.status === 'fulfilled' && r.value.items.length) {
-          const brandKey = uniqueProviders[i].key;
-          if (!seen.has(brandKey)) {
-            seen.add(brandKey);
-            rows.push({
-              title: `${r.value.provider} · Top 10`,
-              kind: media,
-              brand: brandKey,
-              items: r.value.items.map(mini)
-            });
-          }
-        }
-      });
-      return { rows };
-    }, isForce(req));
-    res.json(data);
+    const { rows } = await streamcharts.serviceRows(media, isForce(req));
+    res.json({ rows: rows.map((r) => ({
+      title: `${r.label} · Top 10`, kind: media, brand: r.key, source: r.source, week: r.week, country: r.country,
+      items: r.items.map((x) => ({ ...mini(x), rank: x.rank }))
+    })) });
   } catch (e) {
     res.status(200).json({ error: e.message, rows: [] });
   }
@@ -216,17 +223,16 @@ router.post('/media-status', async (req, res) => {
 
 // real brand logos
 async function tmdbProvidersRaw(media, region) { try { const d = await tmdb.watchProviders(media, region); return d.results || []; } catch { return []; } }
-router.get('/brand-logos', async (req, res) => {
-  try {
-    const data = await cached('brand-logos', TTL_DAY, async () => {
+const brandLogos = (force) => cached('brand-logos', TTL_DAY, async () => {
       const region = (load().tmdb?.region) || 'US';
       const [mv, tv] = await Promise.all([tmdbProvidersRaw('movie', region), tmdbProvidersRaw('tv', region)]);
       const all = [...mv, ...tv]; const out = {};
       for (const svc of tmdb.STREAMING) { let hit = null; for (const alias of svc.aliases) { hit = all.find((p) => (p.provider_name || '').toLowerCase() === alias.toLowerCase()) || all.find((p) => (p.provider_name || '').toLowerCase().includes(alias.toLowerCase())); if (hit) break; } if (hit && hit.logo_path) out[svc.key] = 'https://image.tmdb.org/t/p/original' + hit.logo_path; }
       return out;
-    }, isForce(req));
-    res.json(data);
-  } catch (e) { res.status(200).json({ error: e.message }); }
+    }, force);
+router.get('/brand-logos', async (req, res) => {
+  try { res.json(await brandLogos(isForce(req))); }
+  catch (e) { res.status(200).json({ error: e.message }); }
 });
 
 // IMDb Top (chart/list) — items carry imdbRating from the chart when available.
@@ -237,8 +243,6 @@ router.get('/imdb-top', async (req, res) => {
 });
 
 // AI suggestions (60-day default, tunable)
-async function recentHistory(days, userId) { const c = load(); if (c.services.tautulli?.url && c.services.tautulli?.apikey) { try { return await tautulli.historyDays(days, userId, 800); } catch { /* fall */ } } if (c.services.plex?.url && c.services.plex?.token) { try { const h = await plex.history(500); const cut = Date.now() / 1000 - days * 86400; return h.filter((x) => Number(x.viewedAt || 0) >= cut); } catch { return []; } } return []; }
-async function resolveSeed(key, type) { try { const media = type === 'show' ? 'tv' : 'movie'; const hit = (await tmdb.searchTitle(key, media))[0]; return hit ? { id: hit.id, media, genre_ids: hit.genre_ids || [], genres: (hit.genre_ids || []).join(','), lang: hit.original_language || 'en', title: key } : null; } catch { return null; } }
 // Who actually opens AI Suggestions, so the pre-warm (index.js) only spends
 // the local model on them: one rerank is ~25 s of 8 CPU cores, and warming
 // every account (13 in a row) tied the model up for minutes after each restart
@@ -260,19 +264,19 @@ router.get('/ai-suggest', async (req, res) => {
   try {
     const activeUser = viewAs(req) || req.query.userId || 'all';
     if (!req.isWarm) noteAiUse(activeUser);
-    const key = `ai-suggest:v4:${activeUser}:${cfg.ai?.provider || 'none'}:${T.minRating}:${T.minVotes}:${T.maxCandidates}:${T.historyDays}:${T.englishOnly ? 'en' : 'multi'}`;
+    const key = `ai-suggest:v6:${activeUser}:${cfg.ai?.provider || 'none'}:${T.minRating}:${T.minVotes}:${T.maxCandidates}:${T.historyDays}:${T.englishOnly ? 'en' : 'multi'}`;
     // Two-phase: the rule-based list is returned as soon as the TMDB fan-out is
     // done; the LLM rerank runs in the background and the client polls for it.
     // See lib/twophase.js for why (the request used to block on the model).
     const shape = (cands, seeds, source) => ({ source, days: T.historyDays, basedOn: seeds.slice(0, 6).map((s) => cap(s.title)), items: cands.slice(0, 24).map((c) => ({ ...mini(c), why: c._why })) });
     const quick = async () => {
-      const hist = await recentHistory(T.historyDays, activeUser !== 'all' ? activeUser : undefined);
-      if (!hist.length) return { done: true, value: { source: aiOn ? 'ai' : 'rules', items: [], note: 'no-history', days: T.historyDays } };
-      const weight = new Map(); const typeOf = new Map();
-      for (const h of hist) { const k = (h.grandparentTitle || h.title || '').toLowerCase().trim(); if (!k) continue; weight.set(k, (weight.get(k) || 0) + 1); typeOf.set(k, h.type); }
-      const top = [...weight.entries()].sort((a, b) => b[1] - a[1]).slice(0, 12);
-      // Resolve every seed title concurrently (was one serial TMDB search each).
-      const seeds = (await mapLimit(top, FANOUT, ([k]) => resolveSeed(k, typeOf.get(k)))).filter(Boolean);
+      // Only this person's own plays, the same rule as Home (engine.getHistory).
+      const { titles, seen, map, wishes } = await engine.tasteOf(activeUser !== 'all' ? activeUser : undefined, { max: 0 });
+      const since = Date.now() / 1000 - T.historyDays * 86400;
+      const recent = titles.filter((t) => t.last >= since);
+      if (!recent.length && !wishes.length) return { done: true, value: { source: aiOn ? 'ai' : 'rules', items: [], note: 'no-history', days: T.historyDays } };
+      const top = recent.sort((a, b) => b.plays - a.plays).slice(0, 12);
+      const seeds = (await mapLimit(top, FANOUT, (t) => engine.resolveTitle(t, engine.keyIndex(map)))).filter(Boolean).concat(wishes.sort((a, b) => b.weight - a.weight).slice(0, recent.length >= 5 ? 4 : 12)).map((s) => ({ ...s, genres: s.genre_ids.join(',') }));
       const allowedLangs = new Set(['en']); if (!T.englishOnly) for (const s of seeds) if (s.lang) allowedLangs.add(s.lang);
       // Library scan and the per-seed fan-out are independent — overlap them.
       const [owned, feeds] = await Promise.all([
@@ -284,7 +288,7 @@ router.get('/ai-suggest', async (req, res) => {
         })
       ]);
       const pool = new Map();
-      for (const { s, lists } of feeds) { for (const list of lists) { for (const c of list) { const id = `${s.media}:${c.id}`; if (owned.has(s.media + ':' + String(c.id))) continue; if ((c.vote_average || 0) < T.minRating) continue; if ((c.vote_count || 0) < T.minVotes) continue; if (c.original_language && !allowedLangs.has(c.original_language)) continue; if (!c.poster_path) continue; if (!pool.has(id)) pool.set(id, { ...c, media: s.media }); } } }
+      for (const { s, lists } of feeds) { for (const list of lists) { for (const c of list) { const id = `${s.media}:${c.id}`; if (owned.has(s.media + ':' + String(c.id)) || seen.has({ ...c, media: s.media })) continue; if ((c.vote_average || 0) < T.minRating) continue; if ((c.vote_count || 0) < T.minVotes) continue; if (c.original_language && !allowedLangs.has(c.original_language)) continue; if (!c.poster_path) continue; if (!pool.has(id)) pool.set(id, { ...c, media: s.media }); } } }
       const candidates = [...pool.values()].sort((a, b) => (b.vote_average || 0) - (a.vote_average || 0)).slice(0, T.maxCandidates);
       const value = shape(candidates, seeds, 'rules');
       return (aiOn && candidates.length) ? { value, ctx: { candidates, seeds } } : { done: true, value };
@@ -301,7 +305,9 @@ router.get('/ai-suggest', async (req, res) => {
     // instead of queueing every user's rerank against the model at once.
     const wait = req.query.wait === '1' && req.isWarm === true;
     const { value, pending } = await twoPhase({ key, ttl: TTL_DAY, quick, refine, force: isForce(req), wait });
-    res.json({ ...value, pending, aiConfigured: aiOn, tuning: T });
+    const who = activeUser !== 'all' ? activeUser : '';
+    const no = new Set([...store.notInterested(who), ...store.seenElsewhere(who)]);
+    res.json({ ...value, items: (value.items || []).filter((c) => !no.has(`${c.media}:${c.id}`)), pending, aiConfigured: aiOn, tuning: T });
   } catch (e) { res.status(200).json({ error: e.message, items: [], aiConfigured: aiOn }); }
 });
 
@@ -582,7 +588,11 @@ router.get('/:media/:id', async (req, res) => {
       ? await arr.webUrl(kind, { tmdbId: d.id, tvdbId: d.external_ids?.tvdb_id })
       : null;
 
-    const revenueRank = media === 'movie' ? await boxoffice.allTimeRank(imdbId, d.revenue) : null;
+    const [revenueRank, ranks] = await Promise.all([
+      media === 'movie' ? boxoffice.allTimeRank(imdbId, d.revenue) : null,
+      streamcharts.titleRanks(media, d.id).catch(() => [])
+    ]);
+    const logos = ranks.length ? await brandLogos().catch(() => ({})) : {};
 
     res.json({
       id: d.id,
@@ -613,6 +623,7 @@ router.get('/:media/:id', async (req, res) => {
       releaseDate: d.release_date || d.first_air_date || null,
       revenue: d.revenue != null ? d.revenue : null,
       revenueRank,
+      streamRanks: ranks.map((r) => ({ ...r, logo: logos[r.key] || null })),
       budget: d.budget != null ? d.budget : null,
       originalLanguage: d.original_language || null,
       spokenLanguages: (d.spoken_languages || []).map((l) => ({ iso_639_1: l.iso_639_1, name: l.name, english_name: l.english_name })),

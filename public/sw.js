@@ -2,7 +2,7 @@
 // Implements instant offline launch, Stale-While-Revalidate caching,
 // and resilient shell fallback for home screen standalone apps.
 
-const CACHE_NAME = 'nickseer-pwa-v6.5';
+const CACHE_NAME = 'nickseer-pwa-v7.3';
 
 const PRECACHE_SHELL = [
   '/',
@@ -54,6 +54,7 @@ const PRECACHE_SHELL = [
   '/js/overlay.js',
   '/js/titlepage.js',
   '/js/alltime.js',
+  '/js/tastepick.js',
   '/js/logos.js',
   '/js/util.js'
 ];

@@ -92,6 +92,18 @@ export async function serverAccess(token) {
   } catch (e) { return { verified: false, reason: e.message }; }
 }
 
+// The key a person's own Plex account has for THIS server, so the server can be
+// asked what they watched and which libraries they can open. null = the account
+// no longer has access (or signed out); throws when plex.tv does not answer.
+export async function serverToken(token) {
+  const id = await machineId();
+  const res = await fetch(`${PLEX_API}/resources?includeHttps=1&includeRelay=0`, { headers: { ...headers(), 'X-Plex-Token': token }, signal: AbortSignal.timeout(8000) });
+  if (res.status === 401 || res.status === 403) return null;
+  if (!res.ok) throw new Error(`plex resources ${res.status}`);
+  const list = await res.json();
+  return (Array.isArray(list) ? list : []).find((r) => String(r.clientIdentifier || '') === id)?.accessToken || null;
+}
+
 // Build the hosted auth URL the browser must visit.
 export function authUrl(code, forwardUrl) {
   const params = new URLSearchParams();
@@ -102,4 +114,4 @@ export function authUrl(code, forwardUrl) {
   return `https://app.plex.tv/auth#?${params.toString()}`;
 }
 
-export default { createPin, checkPin, accountFor, serverAccess, authUrl, clientId };
+export default { createPin, checkPin, accountFor, serverAccess, serverToken, authUrl, clientId };

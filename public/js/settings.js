@@ -20,51 +20,66 @@ LOGOS.imdb = brandSvg('imdb', 15);
 LOGOS.tmdb = brandSvg('tmdb', 20);
 LOGOS.radarr = brandSvg('radarr', 24);
 
-// settings.js — State-of-the-Art Split-Pane Settings Hub for NickSeer.
-// Features a modern left sidebar navigation and rich right configuration panel with guides.
+// settings.js — the Settings window: a list of pages on the left, the chosen page
+// on the right. On a phone the list comes first and a page opens over it.
 import { toast , escHTML} from './util.js';
 import { loadWatchlist } from './settings-watchlist.js';
 
 const TABS = [
-  { group: 'Metadata & Discovery', items: [
-    { id: 'tmdb', label: 'TMDB', desc: 'The Movie Database metadata & poster provider' },
-    { id: 'imdb', label: 'IMDb', desc: 'OMDb ratings, badges and top charts' },
-    { id: 'boxoffice', label: 'Box Office', desc: 'Worldwide and local box office charts' }
+  { group: 'Movies and series', items: [
+    { id: 'tmdb', label: 'TMDB', desc: 'Titles, posters, cast and where to watch.' },
+    { id: 'imdb', label: 'IMDb', desc: 'IMDb scores and the Top 250 lists.' },
+    { id: 'boxoffice', label: 'Box office', desc: 'Which country the box office page shows.' }
   ]},
-  { group: 'Media & Streaming', items: [
-    { id: 'plex', label: 'Plex Server', desc: 'Plex media library ownership & server sync' },
-    { id: 'watchlist', label: 'Watchlist Requests', desc: "Turn your friends' Plex watchlists into requests" },
-    { id: 'tautulli', label: 'Tautulli', desc: 'Stream monitoring, user taste history & stats' }
+  { group: 'Plex', items: [
+    { id: 'plex', label: 'Plex', desc: 'Your server and the libraries NickSeer checks.' },
+    { id: 'watchlist', label: 'Watchlist requests', desc: "Turn your friends' Plex watchlists into requests." },
+    { id: 'tautulli', label: 'Tautulli', desc: 'Who is watching now, and watch history.' }
   ]},
-  { group: 'Arr & Downloads', items: [
-    { id: 'overseerr', label: 'Requestrr Mock API', desc: 'Overseerr API mock for Discord/Telegram' },
-    { id: 'radarr', label: 'Radarr', desc: 'Movie automation and library management' },
-    { id: 'sonarr', label: 'Sonarr', desc: 'TV series automation and season monitoring' },
-    { id: 'sabnzbd', label: 'SABnzbd', desc: 'Usenet download client' },
-    { id: 'gluetun', label: 'Gluetun VPN', desc: 'VPN client connectivity and health' }
+  { group: 'Downloads', items: [
+    { id: 'radarr', label: 'Radarr', desc: 'Where approved movies are sent.' },
+    { id: 'sonarr', label: 'Sonarr', desc: 'Where approved series are sent.' },
+    { id: 'sabnzbd', label: 'SABnzbd', desc: 'Shows the download queue and speed.' },
+    { id: 'gluetun', label: 'Gluetun', desc: 'Shows whether your VPN is connected.' }
   ]},
-  { group: 'Notifications', items: [
-    { id: 'telegram', label: 'Telegram', desc: 'Bot notifications for incoming media requests' },
-      { id: 'discord', label: 'Discord', desc: 'Webhook notifications with rich embeds' }
+  { group: 'Messages', items: [
+    { id: 'telegram', label: 'Telegram', desc: 'Get a message when something is requested or ready.' },
+    { id: 'discord', label: 'Discord', desc: 'Post requests and updates to a Discord channel.' },
+    { id: 'overseerr', label: 'Requestrr', desc: 'Let people request from Discord through Requestrr.' }
   ]},
-  { group: 'Intelligence & System', items: [
-    { id: 'ai', label: 'AI Brain', desc: 'AI-powered reranking and smart suggestions' },
-    { id: 'users', label: 'Users & Auth', desc: 'Multi-user access control and accounts' },
-    { id: 'general', label: 'General', desc: 'Application preferences and tuning' }
+  { group: 'NickSeer', items: [
+    { id: 'general', label: 'General', desc: 'Name, design and recommendations.' },
+    { id: 'users', label: 'Users', desc: 'Who can sign in, and what they can do.' },
+    { id: 'ai', label: 'AI suggestions', desc: 'Use an AI model for personal picks.' }
   ]}
 ];
+const FLAT = TABS.flatMap((g) => g.items);
+
+// Plain line icons for pages that are not a brand; brands keep their own logo.
+const line = (d) => `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const ICONS = {
+  boxoffice: line('<path d="M4 9V6h16v3a3 3 0 0 0 0 6v3H4v-3a3 3 0 0 0 0-6Z"/><path d="M14 6v12" stroke-dasharray="2 2.6"/>'),
+  watchlist: line('<path d="M6 4h12v16l-6-4.5L6 20Z"/>'),
+  overseerr: line('<path d="M4 5h16v11H10l-4 4v-4H4Z"/><path d="M8.5 10.5h7"/>'),
+  discord: line('<path d="M8 6.5C6.6 6.8 5.4 7.3 4.6 7.9 3 11 2.6 14 2.8 17c1.5 1.1 3 1.7 4.6 2l1-1.900M16 6.500c1.4.3 2.6.8 3.4 1.4 1.6 3.1 2 6.1 1.8 9.1-1.5 1.1-3 1.7-4.6 2l-1-1.900M7 16.300c3 1.5 7 1.5 10 0M8 6.500c2.6-.6 5.4-.6 8 0"/><circle cx="9" cy="12.5" r="1.2"/><circle cx="15" cy="12.5" r="1.2"/>'),
+  general: line('<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>'),
+  users: line('<circle cx="9" cy="8" r="3.2"/><path d="M3 19c.4-3.3 2.8-5 6-5s5.6 1.7 6 5"/><path d="M15.5 5.200a3.2 3.2 0 0 1 0 5.600M17.5 14.400c2 .7 3.2 2.3 3.5 4.6"/>'),
+  ai: line('<path d="M11 4l1.7 4.800L17.5 10.500l-4.8 1.700L11 17l-1.7-4.800L4.5 10.500l4.8-1.700Z"/><path d="M18.5 15v5M16 17.500h5"/>')
+};
+const iconFor = (id) => ICONS[id] || LOGOS[id] || ICONS.general;
 
 const BOM_AREAS = [
-  { code: '', flag: '', name: 'United States & Canada (Domestic)' },
-  { code: 'GR', flag: '', name: 'Greece' },
-  { code: 'GB', flag: '', name: 'United Kingdom' },
-  { code: 'DE', flag: '', name: 'Germany' },
-  { code: 'FR', flag: '', name: 'France' },
-  { code: 'AU', flag: '', name: 'Australia' }
+  { code: '', name: 'United States and Canada' },
+  { code: 'GR', name: 'Greece' },
+  { code: 'GB', name: 'United Kingdom' },
+  { code: 'DE', name: 'Germany' },
+  { code: 'FR', name: 'France' },
+  { code: 'AU', name: 'Australia' }
 ];
 
 let current = null;
 let activeTab = 'tmdb';
+let edited = new Set();   // pages with changes that are not saved yet
 
 function authHeaders() {
   const t = localStorage.getItem('nickseer_token');
@@ -74,6 +89,7 @@ function authHeaders() {
 export async function openSettings(firstRun = false) {
   current = await fetch('/api/settings', { headers: authHeaders() }).then((r) => r.json());
   activeTab = 'tmdb';
+  edited = new Set();
   const overlay = document.getElementById('settings');
   if (overlay) overlay.classList.remove('hidden');
   render(firstRun);
@@ -84,120 +100,147 @@ function closeSettings() {
   if (overlay) overlay.classList.add('hidden');
 }
 
+// Only says what the settings themselves show; "connected" is for the Test button.
+function stateOf(id) {
+  const s = current.services || {};
+  if (id === 'tmdb') return current.tmdb?.apiKey || current.tmdb?.readToken ? '' : 'Not set up';
+  if (id === 'imdb') return current.omdb?.apiKey ? '' : 'Not set up';
+  if (['plex', 'tautulli', 'radarr', 'sonarr', 'sabnzbd', 'gluetun'].includes(id)) return s[id]?.url ? '' : 'Not set up';
+  if (id === 'telegram' || id === 'discord') return current[id]?.enabled ? '' : 'Off';
+  if (id === 'ai') return current.ai?.provider && current.ai.provider !== 'none' ? '' : 'Off';
+  return '';
+}
+
 function render(firstRun) {
   const el = document.getElementById('settings');
   if (!el) return;
 
-  const flatTabs = TABS.flatMap(g => g.items);
-  const curIdx = flatTabs.findIndex(t => t.id === activeTab);
-  const isLast = curIdx === flatTabs.length - 1;
-  const currentTabMeta = flatTabs[curIdx] || { label: 'Settings', desc: '' };
-  
-  const nextBtn = firstRun && !isLast ? `<button type="button" class="btn btn-ghost" id="settingsSkipStep">Skip</button><button type="button" class="btn btn-gold" id="settingsNextStep" style="background:rgba(46,155,214,0.15);border:1px solid rgba(46,155,214,0.35);color:#70c4f4;font-weight:800;padding:8px 20px;border-radius:10px;">Next Step \u27A1\uFE0F</button>` : '';
-  const sidebarHtml = TABS.map(group => `
-    <div class="set-nav-group">
-      <div class="set-nav-group-title">${group.group}</div>
-      ${group.items.map(t => `
-        <button type="button" class="set-nav-btn ${t.id === activeTab ? 'active' : ''}" data-tab="${t.id}">
-          <span class="set-nav-icon">${LOGOS[t.id] || LOGOS.general}</span>
-          <span class="set-nav-label">${t.label}</span>
-        </button>
-      `).join('')}
-    </div>
-  `).join('');
-
   el.innerHTML = `
-    <div class="settings-modal-card">
-      <div class="settings-hub-head">
-        <div class="settings-hub-brand">
-          <span class="brand-mark" style="width:28px;height:28px"></span>
-          <div>
-            <h2 class="settings-hub-title">${firstRun ? 'Welcome to NickSeer Setup' : 'NickSeer Settings'}</h2>
-            <p class="settings-hub-sub">${firstRun ? 'Connect your services. Stored securely on your NAS only.' : 'Configure your integrations, media servers, and downloaders.'}</p>
-          </div>
-        </div>
-        <button type="button" class="modal-close" id="settingsCloseBtn" title="Close Settings">✕</button>
+    <div class="settings-modal-card st${firstRun ? ' st-first st-open' : ''}" role="dialog" aria-modal="true" aria-label="Settings">
+      <nav class="st-nav" aria-label="Settings pages">
+        <h2>${firstRun ? 'Set up NickSeer' : 'Settings'}</h2>
+        ${TABS.map((g) => `
+          <div class="st-navgroup">
+            <h3>${g.group}</h3>
+            ${g.items.map((t) => `
+              <button type="button" class="st-link" data-nav data-tab="${t.id}">
+                <span class="st-ic">${iconFor(t.id)}</span><span class="st-name">${t.label}</span><span class="st-state"></span>
+              </button>`).join('')}
+          </div>`).join('')}
+      </nav>
+      <div class="st-main">
+        <header class="st-head">
+          <button type="button" class="st-back" id="settingsBack" data-nav>${line('<path d="M15 5l-7 7 7 7"/>')}Settings</button>
+          <div class="st-title"><h2 id="stTitle"></h2><p id="stDesc"></p></div>
+        </header>
+        <div class="st-body" id="settingsBody"></div>
+        <footer class="st-foot">
+          <span class="st-note" id="stNote" role="status"></span>
+          ${firstRun ? '<button type="button" class="st-btn" id="settingsSkipStep" data-nav>Skip</button><button type="button" class="st-btn go" id="settingsNextStep" data-nav>Next</button>' : ''}
+          <button type="button" class="st-btn go" id="settingsSave" data-nav>${firstRun ? 'Finish' : 'Save changes'}</button>
+        </footer>
       </div>
-
-      <div class="settings-hub-split">
-        <!-- Left Navigation Sidebar -->
-        <aside class="settings-sidebar">
-          <div class="settings-sidebar-scroll">
-            ${sidebarHtml}
-          </div>
-        </aside>
-
-        <!-- Right Content & Guide Area -->
-        <main class="settings-content-panel">
-          <div class="set-panel-head">
-            <div class="set-panel-title-wrap">
-              <span class="set-panel-icon">${LOGOS[activeTab] || LOGOS.general}</span>
-              <div>
-                <h3 class="set-panel-title">${currentTabMeta.label}</h3>
-                <p class="set-panel-desc">${currentTabMeta.desc}</p>
-              </div>
-            </div>
-          </div>
-
-          <div class="set-panel-body" id="settingsBody">
-            ${renderTab(activeTab)}
-          </div>
-        </main>
-      </div>
-
-      <div class="settings-hub-foot">
-        <div class="set-foot-hint">Config stored in <code>/config/settings.json</code></div>
-        <div class="set-foot-actions">
-          ${firstRun && !isLast ? nextBtn : (firstRun ? '' : '<button type="button" class="btn btn-ghost" id="settingsCancel">Close</button>')}
-          ${(!firstRun || isLast) ? `<button type="button" class="btn btn-gold" id="settingsSave" style="background:linear-gradient(135deg,#e5a00d,#f5c518);color:#1a1500;font-weight:900;padding:10px 22px;border-radius:10px;">${firstRun ? 'Finish & Start' : 'Save Changes'}</button>` : ''}
-        </div>
-      </div>
+      <button type="button" class="st-x" id="settingsCloseBtn" data-nav title="Close" aria-label="Close settings">${line('<path d="M6 6l12 12M18 6L6 18"/>')}</button>
     </div>
   `;
 
-  // Wire Tab Switches
-  el.querySelectorAll('.set-nav-btn').forEach(btn => {
-    btn.addEventListener('click', () => {
-      collect();
-      activeTab = btn.dataset.tab;
-      render(firstRun);
-    });
+  const card = el.firstElementChild;
+  const next = () => showTab(FLAT[Math.min(FLAT.length - 1, FLAT.findIndex((t) => t.id === activeTab) + 1)].id, firstRun);
+  card.querySelectorAll('.st-link').forEach((b) => b.addEventListener('click', () => {
+    collect();
+    card.classList.add('st-open');
+    showTab(b.dataset.tab, firstRun);
+  }));
+  card.querySelector('#settingsBack').addEventListener('click', backToList);
+  card.querySelector('#settingsCloseBtn').addEventListener('click', closeSettings);
+  card.querySelector('#settingsSkipStep')?.addEventListener('click', next);
+  card.querySelector('#settingsNextStep')?.addEventListener('click', () => { collect(); next(); });
+  card.querySelector('#settingsSave').addEventListener('click', () => {
+    // The watchlist choices are stored on their own; this button saves them
+    // too, and anything changed on other pages with them.
+    const wl = activeTab === 'watchlist' && card.querySelector('#wlSave');
+    if (!wl) return save(firstRun);
+    wl.click();
+    edited.delete('watchlist');
+    if (edited.size) save(firstRun); else drawNote();
   });
 
-  // Wire Close / Save
-  
-  el.querySelector('#settingsCloseBtn')?.addEventListener('click', closeSettings);
-  el.querySelector('#settingsSkipStep')?.addEventListener('click', () => { activeTab = flatTabs[curIdx + 1].id; render(firstRun); });
-  el.querySelector('#settingsNextStep')?.addEventListener('click', () => { collect(); activeTab = flatTabs[curIdx + 1].id; render(firstRun); });
-  el.querySelector('#settingsCancel')?.addEventListener('click', closeSettings);
-  el.querySelector('#settingsSave')?.addEventListener('click', () => {
-    // The watchlist choices are stored on their own; this button saves them too.
-    const wl = activeTab === 'watchlist' && el.querySelector('#wlSave');
-    if (wl) wl.click(); else save(firstRun);
+  const body = card.querySelector('#settingsBody');
+  const touched = (e) => {
+    // These act at once and have nothing to save.
+    if (e.target.closest('#usersPane, #tuneWrap')) return;
+    edited.add(activeTab); drawNote();
+  };
+  body.addEventListener('input', touched);
+  body.addEventListener('change', touched);
+
+  showTab(activeTab, firstRun);
+}
+
+function drawNote() {
+  const note = document.getElementById('stNote');
+  if (note) note.textContent = edited.size ? 'Unsaved changes' : '';
+}
+
+function backToList() {
+  collect();
+  const card = document.querySelector('#settings .st');
+  card?.classList.remove('st-open');
+  drawNav();
+  card?.querySelector('.st-link.on')?.focus({ preventScroll: true });
+}
+
+function drawNav() {
+  document.querySelectorAll('#settings .st-link').forEach((b) => {
+    const on = b.dataset.tab === activeTab;
+    b.classList.toggle('on', on);
+    if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+    b.querySelector('.st-state').textContent = stateOf(b.dataset.tab);
   });
+}
+
+function showTab(id, firstRun) {
+  const el = document.getElementById('settings');
+  const body = document.getElementById('settingsBody');
+  if (!el || !body) return;
+  activeTab = id;
+  const meta = FLAT.find((t) => t.id === id);
+  el.querySelector('#stTitle').textContent = meta.label;
+  el.querySelector('#stDesc').textContent = meta.desc;
+  body.innerHTML = renderTab(id);
+  body.scrollTop = 0;
+  drawNav();
+  drawNote();
+  if (firstRun) {
+    const last = id === FLAT[FLAT.length - 1].id;
+    el.querySelector('#settingsSkipStep').hidden = last;
+    el.querySelector('#settingsNextStep').hidden = last;
+    el.querySelector('#settingsSave').hidden = !last;
+  }
 
   // Wire Test buttons
-  el.querySelectorAll('[data-test]').forEach(btn => {
+  body.querySelectorAll('[data-test]').forEach(btn => {
     btn.addEventListener('click', () => testService(btn.dataset.test));
   });
-  el.querySelectorAll('[data-test-alert]').forEach(btn => {
+  body.querySelectorAll('[data-test-alert]').forEach(btn => {
     btn.addEventListener('click', () => testService('telegram', btn.dataset.testAlert));
   });
+  body.querySelector('[data-path="telegram.systemTempThreshold"]')?.addEventListener('input', (e) => {
+    document.getElementById('tempThreshLabel').textContent = e.target.value + ' °C';
+  });
 
-  wireIntegrations(el);
+  wireIntegrations(body);
   loadIntegrations();
-
   wireSegs();
+  if (activeTab === 'ai') showProvider();
 
   if ((activeTab === 'radarr' || activeTab === 'sonarr') && current.services[activeTab].url) {
     loadArrOptions(activeTab);
   }
   if (activeTab === 'watchlist') loadWatchlist();
   if (activeTab === 'plex') {
-    const btn = el.querySelector('#btnLoadPlexLibs');
+    const btn = body.querySelector('#btnLoadPlexLibs');
     if (btn) btn.onclick = (e) => { e.preventDefault(); e.stopPropagation(); loadPlexLibraries(true); };
-    const btnRef = el.querySelector('#btnRefreshPlexServers');
-    if (btnRef) btnRef.onclick = (e) => { e.preventDefault(); e.stopPropagation(); loadPlexServers(); };
     loadPlexServers();
     if (current.services?.plex?.url) loadPlexLibraries(false);
   }
@@ -206,48 +249,40 @@ function render(firstRun) {
   }
 }
 
+// Only the chosen provider's fields; the others keep their values.
+function showProvider() {
+  const p = document.querySelector('[data-seg="ai.provider"] .active')?.dataset.val || 'none';
+  document.querySelectorAll('#settingsBody [data-for]').forEach((n) => { n.hidden = n.dataset.for !== p; });
+}
+
+// ---- building blocks: a group is a titled box of rows, a row is a label with
+// its control beside it (under it on a phone).
+const group = (title, rows, foot = '') => `<section class="st-group">${title ? `<h4>${title}</h4>` : ''}<div class="st-box">${rows}</div>${foot}</section>`;
+const row = (label, hint, control, id = '') => `
+  <div class="st-row">
+    <div class="st-lbl"><label${id ? ` for="${id}"` : ''}>${label}</label>${hint ? `<small>${hint}</small>` : ''}</div>
+    <div class="st-ctl">${control}</div>
+  </div>`;
+const toggle = (label, path, hint, on) => `
+  <label class="st-row st-tog">
+    <span class="st-lbl"><span class="st-t">${label}</span>${hint ? `<small>${hint}</small>` : ''}</span>
+    <input type="checkbox" role="switch" class="st-sw" data-path="${path}" ${on ? 'checked' : ''}>
+  </label>`;
+const seg = (path, cur, opts) => `<div class="seg" data-seg="${path}">${opts.map(([v, t]) => `<button type="button" data-nav data-val="${v}" class="${String(cur) === String(v) ? 'active' : ''}">${t}</button>`).join('')}</div>`;
+const intro = (text, link) => `<p class="st-intro">${text}${link ? ` <a href="${link[1]}" target="_blank" rel="noopener">${link[0]}</a>` : ''}</p>`;
+
 function field(label, path, value, opts = {}) {
-  const hint = opts.hint ? `<div class="field-hint">${opts.hint}</div>` : '';
-  return `
-    <div class="set-field">
-      <label class="set-field-lbl">${label}</label>
-      <input class="set-input" data-path="${path}" type="${opts.type || 'text'}" value="${value ?? ''}" placeholder="${opts.ph || ''}" />
-      ${hint}
-    </div>
-  `;
+  const id = 'f-' + path.replace(/\./g, '-');
+  return row(label, opts.hint, `<input class="st-in" id="${id}" data-path="${path}" type="${opts.type || 'text'}" value="${escHTML(value ?? '')}" placeholder="${opts.ph || ''}" autocomplete="off" autocapitalize="off" spellcheck="false" />`, id);
 }
 
 function selectField(label, path, id, cur, numeric, hint) {
-  const opt = cur != null && cur !== '' ? `<option value="${cur}" selected>${cur}</option>` : '';
-  return `
-    <div class="set-field">
-      <label class="set-field-lbl">${label}</label>
-      <select class="custom-select set-select" id="${id}" data-path="${path}" ${numeric ? 'data-type="number"' : ''}>${opt}</select>
-      ${hint ? `<div class="field-hint">${hint}</div>` : ''}
-    </div>
-  `;
-}
-
-function guideBox(text, links = []) {
-  const linkHtml = links.map(l => `<a href="${l.url}" target="_blank" rel="noopener" class="set-guide-link">${l.label} ↗</a>`).join(' · ');
-  return `
-    <div class="set-guide-box">
-      <span class="set-guide-icon"></span>
-      <div class="set-guide-content">
-        <div class="set-guide-text">${text}</div>
-        ${linkHtml ? `<div class="set-guide-links">${linkHtml}</div>` : ''}
-      </div>
-    </div>
-  `;
+  const opt = cur != null && cur !== '' ? `<option value="${escHTML(cur)}" selected>${escHTML(cur)}</option>` : '<option value="">Choose after testing</option>';
+  return row(label, hint, `<select class="st-in" id="${id}" data-path="${path}" ${numeric ? 'data-type="number"' : ''}>${opt}</select>`, id);
 }
 
 function testBlock(s) {
-  return `
-    <div class="test-line" style="margin-top:14px;">
-      <button type="button" class="test-btn" data-test="${s}" type="button">Test Connection</button>
-      <span class="test-result" id="test-${s}"></span>
-    </div>
-  `;
+  return `<div class="st-test"><button type="button" class="st-btn" data-nav data-test="${s}">Test connection</button><span class="test-result" id="test-${s}" role="status"></span></div>`;
 }
 
 // Integration secrets panel.
@@ -258,31 +293,16 @@ function testBlock(s) {
 // host. Filled in asynchronously by loadIntegrations() once the pane is in the
 // DOM, because the real (unmasked) values come from a separate admin endpoint.
 function integrationsBlock() {
-  const row = (id, label, hint) => `
-    <div class="set-field">
-      <label class="set-field-lbl">${label}</label>
-      <div style="display:flex;gap:8px;align-items:stretch;">
-        <input class="set-input" id="${id}" type="text" readonly value="Loading…"
-               style="flex:1;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px;" />
-        <button type="button" class="test-btn" data-copy="${id}" title="Copy">Copy</button>
+  const secret = (id, label, hint) => row(label, hint, `<div class="st-pair"><input class="st-in mono" id="${id}" type="text" readonly value="Loading…" /><button type="button" class="st-btn" data-nav data-copy="${id}">Copy</button></div>`, id);
+  return group('Integration secrets',
+    secret('int-effective-key', 'API key for Requestrr', 'Paste this into Requestrr. <span id="int-key-source"></span>')
+    + secret('int-webhook-url', 'Webhook address for Radarr and Sonarr', 'In Radarr or Sonarr open Settings, Connect, Webhook and use method POST. Their Test button answers "ignored"; that means it works.'),
+    `<div class="st-test">
+        <button type="button" class="st-btn" data-nav data-regen="webhook">New webhook address</button>
+        <button type="button" class="st-btn" data-nav data-regen="api">New API key</button>
+        <span class="test-result" id="int-regen-result" role="status"></span>
       </div>
-      <div class="field-hint">${hint}</div>
-    </div>`;
-
-  return `
-    <div style="margin-top:18px;padding-top:16px;border-top:1px solid rgba(255,255,255,.08);">
-      <div class="set-field-lbl" style="margin-bottom:10px;opacity:.9;">Integration secrets</div>
-      ${row('int-effective-key', 'API key Requestrr must send',
-            'Set this as the API key in Requestrr. <span id="int-key-source"></span>')}
-      ${row('int-webhook-url', 'Radarr &amp; Sonarr webhook URL',
-            'Paste into Settings → Connect → Webhook, method POST. The Test button returns "ignored" — that is success; only real Download events change state.')}
-      <div class="test-line" style="margin-top:12px;gap:8px;">
-        <button type="button" class="test-btn" data-regen="webhook">↻ Regenerate webhook token</button>
-        <button type="button" class="test-btn" data-regen="api">↻ Regenerate API key</button>
-        <span class="test-result" id="int-regen-result"></span>
-      </div>
-      <div class="field-hint" style="margin-top:8px;">Regenerating immediately invalidates the old value — anything still configured with it will stop working until updated.</div>
-    </div>`;
+      <p class="st-under">A new one replaces the old one at once. Anything still using the old one stops working until you update it.</p>`);
 }
 
 async function loadIntegrations() {
@@ -290,17 +310,17 @@ async function loadIntegrations() {
   if (!keyEl) return; // pane not open
   try {
     const d = await fetch('/api/settings/integrations', { headers: authHeaders() }).then((r) => r.json());
-    keyEl.value = d.effectiveApiKey || '(none generated yet)';
+    keyEl.value = d.effectiveApiKey || 'None yet';
     const src = document.getElementById('int-key-source');
     if (src) {
       src.innerHTML = d.effectiveApiKeySource === 'services.overseerr.apikey'
-        ? 'Currently taking the value from the API Key field above.'
-        : "The field above is blank, so NickSeer's own generated key is in effect.";
+        ? 'This is the key you typed above.'
+        : '';
     }
     const urlEl = document.getElementById('int-webhook-url');
-    if (urlEl) urlEl.value = d.webhookUrl || '(no webhook secret generated yet)';
+    if (urlEl) urlEl.value = d.webhookUrl || 'None yet';
   } catch {
-    keyEl.value = 'Could not load — admin access required.';
+    keyEl.value = 'Only an admin can see this';
   }
 }
 
@@ -324,9 +344,9 @@ function wireIntegrations(el) {
     btn.addEventListener('click', async () => {
       const target = btn.dataset.regen;
       const out = document.getElementById('int-regen-result');
-      if (!confirm(`Regenerate the ${target === 'api' ? 'API key' : 'webhook token'}?
+      if (!confirm(`Make a new ${target === 'api' ? 'API key' : 'webhook address'}?
 
-Anything already configured with the current value will stop working until you update it.`)) return;
+Anything using the current one stops working until you update it.`)) return;
       if (out) out.textContent = 'Working…';
       try {
         const r = await fetch('/api/settings/integrations/regenerate', {
@@ -335,7 +355,7 @@ Anything already configured with the current value will stop working until you u
           body: JSON.stringify({ target })
         }).then((x) => x.json());
         if (r.error) throw new Error(r.error);
-        if (out) out.textContent = 'Regenerated — copy the new value.';
+        if (out) out.textContent = 'Done. Copy the new one.';
         await loadIntegrations();
       } catch (e) {
         if (out) out.textContent = 'Failed: ' + e.message;
@@ -344,252 +364,138 @@ Anything already configured with the current value will stop working until you u
   });
 }
 
+function notifyTypes(p, t, system) {
+  const row = (title, key, desc, on) => toggle(title, `${p}.types.${key}`, desc, on);
+  return group('Tell me when',
+    row('Waiting for approval', 'pending', 'Someone requested a title and you need to approve it.', t.pending !== false)
+    + row('Approved automatically', 'autoApproved', 'A request went through without needing you.', !!t.autoApproved)
+    + row('Approved', 'approved', 'You or another admin approved a request.', t.approved !== false)
+    + row('Declined', 'declined', 'A request was turned down.', !!t.declined)
+    + row('Ready to watch', 'available', 'A requested title is now on Plex.', !!t.available)
+    + row('Something went wrong', 'failed', 'Radarr or Sonarr did not accept a request.', !!t.failed)
+    + (system ? row('Server is too hot', 'systemTemp', 'Above the temperature below for more than 10 minutes.', !!t.systemTemp)
+      + row('Processor is very busy', 'systemCpu', 'Above 85% for more than 10 minutes.', !!t.systemCpu) : ''));
+}
+
 function renderTab(tab) {
   const s = current.services;
   const bo = current.boxoffice || { source: 'bom', area: '' };
 
   switch (tab) {
     case 'tmdb':
-      return guideBox('The Movie Database provides rich metadata, posters, backdrops, cast, streaming providers, and franchise sagas.', [
-        { label: 'Get free API Key at themoviedb.org', url: 'https://www.themoviedb.org/settings/api' }
-      ])
-      + field('TMDB API Key (v3)', 'tmdb.apiKey', current.tmdb.apiKey, { ph: 'your TMDB v3 key' })
-      + field('…or TMDB Read Token (v4)', 'tmdb.readToken', current.tmdb.readToken, { ph: 'Bearer token', hint: 'Either works. v4 token takes priority.' })
-      + `<div class="row-2" style="margin-top:12px;">${field('Default Region', 'tmdb.region', current.tmdb.region, { ph: 'GR or US' })}${field('Default Language', 'tmdb.language', current.tmdb.language, { ph: 'en-US' })}</div>`
-      + testBlock('tmdb');
+      return intro('NickSeer needs one of these two keys. They are free.', ['Get a key from TMDB', 'https://www.themoviedb.org/settings/api'])
+      + group('', field('API key', 'tmdb.apiKey', current.tmdb.apiKey, { hint: 'Version 3' })
+        + field('Read token', 'tmdb.readToken', current.tmdb.readToken, { hint: 'Version 4. Used first when both are filled in.' }), testBlock('tmdb'))
+      + group('Region', field('Country', 'tmdb.region', current.tmdb.region, { ph: 'GR', hint: 'Two letters, such as GR or US.' })
+        + field('Language', 'tmdb.language', current.tmdb.language, { ph: 'en-US', hint: 'For titles and descriptions.' }));
 
     case 'imdb':
-      return guideBox('OMDb fetches official IMDb user ratings and vote counts for movie and show cards.', [
-        { label: 'Get free OMDb API Key at omdbapi.com', url: 'https://www.omdbapi.com/apikey.aspx' }
-      ])
-      + field('OMDb API Key', 'omdb.apiKey', current.omdb.apiKey, { ph: 'free key from omdbapi.com', hint: 'Enables official IMDb rating stars and badges.' })
-      + testBlock('omdb')
-      + `<div class="row-2" style="margin-top:16px;">${field('IMDb Top 250 (Movies) List ID', 'imdb.movieListId', current.imdb.movieListId, { ph: '8647021' })}${field('IMDb Top 250 (TV) List ID', 'imdb.tvListId', current.imdb.tvListId, { ph: 'optional' })}</div>`;
+      return intro('IMDb scores come through OMDb, which has a free key.', ['Get a key from OMDb', 'https://www.omdbapi.com/apikey.aspx'])
+      + group('', field('OMDb API key', 'omdb.apiKey', current.omdb.apiKey), testBlock('omdb'))
+      + group('Top 250 lists', field('Movies', 'imdb.movieListId', current.imdb.movieListId, { ph: '8647021', hint: 'List number' })
+        + field('Series', 'imdb.tvListId', current.imdb.tvListId, { ph: 'Optional', hint: 'List number' }));
 
-        case 'plex':
-      return guideBox('Plex integration allows NickSeer to verify media in your library, detect multi-server access, and personalize recommendations from your watch history.')
-      + `<div style="background:rgba(18,24,38,0.7);border:1px solid rgba(46,155,214,0.3);border-radius:14px;padding:16px 18px;margin-bottom:18px;">
-          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px;">
-            <label class="set-field-lbl" style="margin:0;font-size:14.5px;font-weight:800;color:#ffffff;">Choose Plex Server</label>
-            <button type="button" class="btn btn-ghost" id="btnRefreshPlexServers" style="padding:4px 12px;font-size:12px;border-radius:8px;">Refresh Servers</button>
-          </div>
-          <div class="field-hint" style="margin-bottom:10px;">Select between your own server and invited/shared servers (e.g. Loumpakos, etc.).</div>
-          <select class="custom-select set-select" id="plexServerDropdown" style="font-weight:800;color:#70c4f4;font-size:14px;background:#101826;padding:9px 14px;">
-            <option value="">Detecting accessible servers…</option>
-          </select>
-        </div>`
-      + field('Plex Server URL', 'services.plex.url', s.plex.url, { ph: 'http://192.168.1.100:32400', hint: 'The network address of the active Plex server.' })
-      + field('Plex Token', 'services.plex.token', s.plex.token, { hint: 'Your X-Plex-Token.' })
-      + testBlock('plex')
-      + `<div id="plexLibSectionWrap" style="margin-top:20px;">
-          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
-            <label style="font-size:13.5px;font-weight:800;color:#f0f7ff;">Libraries to Sync & Scan</label>
-            <button type="button" class="btn btn-ghost" id="btnLoadPlexLibs" style="padding:5px 14px;font-size:12.5px;font-weight:700;border-radius:8px;background:rgba(46,155,214,0.15);border-color:rgba(46,155,214,0.35);color:#70c4f4;">Discover Libraries</button>
-          </div>
-          <div class="hint" style="margin-bottom:10px;">Select which libraries to scan for ownership. Unchecked libraries will be ignored.</div>
-          <div id="plexLibPickerList" style="background:rgba(18,24,38,0.7);border:1px solid rgba(255,255,255,0.08);border-radius:14px;padding:16px;display:flex;flex-direction:column;gap:8px;">
-            <span class="row-sub">Click "Discover Libraries" to choose which libraries to sync.</span>
-          </div>
-        </div>`;
+    case 'plex':
+      return group('Server',
+        row('Server', 'Your own, or one a friend shares with you.', '<select class="st-in" id="plexServerDropdown"><option value="">Looking for servers…</option></select>', 'plexServerDropdown')
+        + field('Address', 'services.plex.url', s.plex.url, { ph: 'http://192.168.1.100:32400' })
+        + field('Token', 'services.plex.token', s.plex.token, { hint: 'Your X-Plex-Token.' }), testBlock('plex'))
+      + `<section class="st-group" id="plexLibSectionWrap">
+          <h4>Libraries<button type="button" class="st-btn small" id="btnLoadPlexLibs" data-nav>Scan again</button></h4>
+          <div class="st-box" id="plexLibPickerList"><p class="st-empty">Test the connection to see your libraries.</p></div>
+          <p class="st-under" id="plexLibNote">NickSeer only looks in the libraries you leave on.</p>
+        </section>`;
 
-case 'tautulli':
-      return guideBox('Tautulli provides user-isolated watch logs, playback stats, and rich active stream monitoring.', [
-        { label: 'Tautulli API Settings', url: 'http://localhost:8181/settings#tab_tabs-web_interface' }
-      ])
-      + field('Tautulli URL', 'services.tautulli.url', s.tautulli.url, { ph: 'http://192.168.1.100:8181' })
-      + field('Tautulli API Key', 'services.tautulli.apikey', s.tautulli.apikey)
-      + testBlock('tautulli');
+    case 'tautulli':
+      return intro('The API key is in Tautulli, under Settings, Web Interface.')
+      + group('', field('Address', 'services.tautulli.url', s.tautulli.url, { ph: 'http://192.168.1.100:8181' })
+        + field('API key', 'services.tautulli.apikey', s.tautulli.apikey), testBlock('tautulli'));
 
-        case 'overseerr':
-      return guideBox('Requestrr integration uses a Mock Overseerr API to seamlessly process Discord or Telegram requests. Both this API and the Radarr/Sonarr webhook are authenticated — copy the values below into those tools.', [
-        { label: 'Requestrr GitHub', url: 'https://github.com/darkalfx/requestrr' }
-      ])
-      + field('API Key', 'services.overseerr.apikey', s.overseerr?.apikey || '', { ph: 'leave blank to use the generated key below', hint: 'Sent by Requestrr as the X-Api-Key header. Leave blank and NickSeer uses its own generated key instead.' })
+    case 'overseerr':
+      return intro('Requestrr talks to NickSeer the same way it talks to Overseerr.', ['About Requestrr', 'https://github.com/darkalfx/requestrr'])
+      + group('', field('Your own API key', 'services.overseerr.apikey', s.overseerr?.apikey || '', { ph: 'Optional', hint: 'Leave empty to use the key NickSeer made for you, shown below.' }))
       + integrationsBlock();
-    case 'radarr':
-      return guideBox('Radarr manages movie requests, downloading, quality profiles, and root storage folders.')
-      + field('Radarr URL', 'services.radarr.url', s.radarr.url, { ph: 'http://192.168.1.100:7878' })
-      + field('Radarr API Key', 'services.radarr.apikey', s.radarr.apikey)
-      + testBlock('radarr')
-      + `<div class="row-2" style="margin-top:14px;">${selectField('Default Quality Profile', 'services.radarr.qualityProfileId', 'qp-radarr', s.radarr.qualityProfileId, true, 'Auto-filled after testing.')}${selectField('Default Root Folder', 'services.radarr.rootFolder', 'rf-radarr', s.radarr.rootFolder, false, 'Auto-filled after testing.')}</div>`;
 
-    case 'sonarr':
-      return guideBox('Sonarr handles TV series requests, season monitoring, language profiles, and folder destinations.')
-      + field('Sonarr URL', 'services.sonarr.url', s.sonarr.url, { ph: 'http://192.168.1.100:8989' })
-      + field('Sonarr API Key', 'services.sonarr.apikey', s.sonarr.apikey)
-      + testBlock('sonarr')
-      + `<div class="row-2" style="margin-top:14px;">${selectField('Default Quality Profile', 'services.sonarr.qualityProfileId', 'qp-sonarr', s.sonarr.qualityProfileId, true, 'Auto-filled after testing.')}${selectField('Default Root Folder', 'services.sonarr.rootFolder', 'rf-sonarr', s.sonarr.rootFolder, false, 'Auto-filled after testing.')}</div>`;
+    case 'radarr':
+    case 'sonarr': {
+      const name = tab === 'radarr' ? 'Radarr' : 'Sonarr';
+      return intro(`The API key is in ${name}, under Settings, General.`)
+      + group('', field('Address', `services.${tab}.url`, s[tab].url, { ph: `http://192.168.1.100:${tab === 'radarr' ? 7878 : 8989}` })
+        + field('API key', `services.${tab}.apikey`, s[tab].apikey), testBlock(tab))
+      + group('New requests', selectField('Quality', `services.${tab}.qualityProfileId`, 'qp-' + tab, s[tab].qualityProfileId, true, `From your ${name} profiles.`)
+        + selectField('Folder', `services.${tab}.rootFolder`, 'rf-' + tab, s[tab].rootFolder, false, 'Where the files go.'));
+    }
 
     case 'sabnzbd':
-      return guideBox('SABnzbd powers Usenet downloads, queue monitoring, and bandwidth speed reporting.')
-      + field('SABnzbd URL', 'services.sabnzbd.url', s.sabnzbd.url, { ph: 'http://192.168.1.100:8080' })
-      + field('SABnzbd API Key', 'services.sabnzbd.apikey', s.sabnzbd.apikey)
-      + testBlock('sabnzbd');
+      return intro('The API key is in SABnzbd, under Config, General.')
+      + group('', field('Address', 'services.sabnzbd.url', s.sabnzbd.url, { ph: 'http://192.168.1.100:8080' })
+        + field('API key', 'services.sabnzbd.apikey', s.sabnzbd.apikey), testBlock('sabnzbd'));
 
     case 'gluetun':
-      return guideBox('Gluetun VPN control server status, IP location, and network health.')
-      + field('Gluetun Control URL', 'services.gluetun.url', s.gluetun.url, { ph: 'http://192.168.1.100:8000' })
-      + testBlock('gluetun');
+      return group('', field('Control address', 'services.gluetun.url', s.gluetun.url, { ph: 'http://192.168.1.100:8000' }), testBlock('gluetun'));
 
     case 'boxoffice':
-      return guideBox('Choose which domestic or international territory to pull Box Office rankings from.')
-      + `<div class="set-field"><label class="set-field-lbl">Box Office Region</label>
-          <select class="custom-select set-select" data-path="boxoffice.area">
-            ${BOM_AREAS.map((a) => `<option value="${a.code}" ${(bo.area || '') === a.code ? 'selected' : ''}>${a.flag} ${a.name}</option>`).join('')}
-          </select>
-        </div>`;
+      return group('', row('Country', 'The all-time list is always worldwide.', `<select class="st-in" id="f-bo" data-path="boxoffice.area">
+            ${BOM_AREAS.map((a) => `<option value="${a.code}" ${(bo.area || '') === a.code ? 'selected' : ''}>${a.name}</option>`).join('')}
+          </select>`, 'f-bo'));
 
     case 'ai':
-      return guideBox('Configure local (Ollama) or cloud (OpenAI) AI for smart re-ranking and personalized recommendations.')
-      + `<div class="set-field"><label class="set-field-lbl">AI Provider</label>
-          <div class="seg" data-seg="ai.provider" style="margin-top:4px;">
-            <button data-val="none" class="${current.ai.provider === 'none' ? 'active' : ''}">None</button>
-            <button data-val="openai" class="${current.ai.provider === 'openai' ? 'active' : ''}">OpenAI</button>
-            <button data-val="ollama" class="${current.ai.provider === 'ollama' ? 'active' : ''}">Local (Ollama)</button>
-          </div>
-        </div>
-        ${field('OpenAI API Key', 'ai.openaiApiKey', current.ai.openaiApiKey)}
-        ${field('OpenAI Model', 'ai.openaiModel', current.ai.openaiModel, { ph: 'gpt-4o-mini' })}
-        ${field('Ollama URL', 'ai.ollamaUrl', current.ai.ollamaUrl, { ph: 'http://192.168.1.100:11434' })}
-        ${field('Ollama Model', 'ai.ollamaModel', current.ai.ollamaModel, { ph: 'llama3.1' })}
-        ${field('Local server key', 'ai.localApiKey', current.ai.localApiKey || '', { ph: 'optional', hint: 'Only if your local AI server requires a key (llama.cpp --api-key). Your OpenAI key is never sent to the local server.' })}`;
+      return intro('AI is optional. Without it, suggestions come from ratings and what you have watched.')
+      + group('', row('Use', '', seg('ai.provider', current.ai.provider, [['none', 'No AI'], ['openai', 'OpenAI'], ['ollama', 'My own server']])))
+      + `<div data-for="openai">${group('OpenAI', field('API key', 'ai.openaiApiKey', current.ai.openaiApiKey) + field('Model', 'ai.openaiModel', current.ai.openaiModel, { ph: 'gpt-4o-mini' }))}</div>`
+      + `<div data-for="ollama">${group('Your server', field('Address', 'ai.ollamaUrl', current.ai.ollamaUrl, { ph: 'http://192.168.1.100:11434', hint: 'Ollama or llama.cpp.' })
+        + field('Model', 'ai.ollamaModel', current.ai.ollamaModel, { ph: 'llama3.1' })
+        + field('Key', 'ai.localApiKey', current.ai.localApiKey || '', { ph: 'Optional', hint: 'Only if your server asks for one. Your OpenAI key is never sent to it.' }))}</div>`;
 
     case 'users':
-      return `<div id="usersPane"><p class="row-sub"><span class="sp">⟳</span> Loading user accounts…</p></div>`;
+      return '<div id="usersPane"><p class="st-empty">Loading…</p></div>';
 
-    
-      case 'telegram': {
-        const c = current.telegram || {};
-        const t = c.types || {};
-        const chk = (title, path, desc, val) => `<label style="display:flex;align-items:flex-start;gap:12px;cursor:pointer;">
-          <input type="checkbox" data-path="${path}" ${val ? 'checked' : ''} style="width:20px;height:20px;accent-color:#5a62d6;margin-top:2px;cursor:pointer;">
-          <div><div style="font-size:14.5px;font-weight:700;color:#f0f7ff;">${title}</div><div style="font-size:13px;color:#8a99a8;margin-top:2px;">${desc}</div></div>
-        </label>`;
-        return guideBox('Configure Telegram to receive instant updates when requests are pending, approved, or added.')
-        + `<div class="set-field" style="margin-top:16px;">
-            <label class="set-field-lbl" style="color:#ff8b8b;">Enable Agent *</label>
-            <div style="margin-top:8px;"><label style="display:flex;align-items:center;gap:8px;font-size:14px;cursor:pointer;"><input type="checkbox" data-path="telegram.enabled" ${c.enabled ? 'checked' : ''} style="width:18px;height:18px;accent-color:#5a62d6;cursor:pointer;"> Enable Telegram integration</label></div>
-           </div>`
-        + field('Bot Authorization Token', 'telegram.botToken', c.botToken, { ph: '123456789:ABCdefGHIjklMNOpqrSTUvwxYZ', hint: 'The token provided by BotFather' })
-        + field('Chat ID', 'telegram.chatId', c.chatId, { ph: '123456789', hint: 'The User or Group ID to send messages to' })
-        + `<div class="set-field" style="margin-top:16px;">
-            <label class="set-field-lbl">Send Silently</label>
-            <div style="margin-top:8px;"><label style="display:flex;align-items:center;gap:8px;font-size:14px;cursor:pointer;"><input type="checkbox" data-path="telegram.sendSilently" ${c.sendSilently ? 'checked' : ''} style="width:18px;height:18px;accent-color:#5a62d6;cursor:pointer;"> Send notifications with no sound</label></div>
-           </div>`
-        + `<div class="set-field" style="margin-top:24px;">
-            <label class="set-field-lbl" style="color:#ff8b8b;margin-bottom:12px;">Notification Types *</label>
-            <div style="display:flex;flex-direction:column;gap:16px;background:rgba(18,24,38,0.7);padding:20px;border-radius:14px;border:1px solid rgba(255,255,255,0.06);">
-              ${chk('Request Pending Approval', 'telegram.types.pending', 'Send notifications when users submit new media requests which require approval.', t.pending !== false)}
-              ${chk('Request Automatically Approved', 'telegram.types.autoApproved', 'Send notifications when users submit new media requests which are automatically approved.', !!t.autoApproved)}
-              ${chk('Request Approved', 'telegram.types.approved', 'Send notifications when media requests are manually approved.', t.approved !== false)}
-              ${chk('Request Declined', 'telegram.types.declined', 'Send notifications when media requests are declined.', !!t.declined)}
-              ${chk('Request Available', 'telegram.types.available', 'Send notifications when media requests become available on Plex.', !!t.available)}
-              ${chk('Request Processing Failed', 'telegram.types.failed', 'Send notifications when media requests fail to be added to Radarr or Sonarr.', !!t.failed)}
-                ${chk('System Temperature Alert', 'telegram.types.systemTemp', 'Send notifications if the CPU temperature exceeds the threshold for over 10 minutes.', !!t.systemTemp)}
-                ${chk('High CPU Usage Alert', 'telegram.types.systemCpu', 'Send notifications if the CPU usage exceeds 85% for over 10 minutes.', !!t.systemCpu)}
-            </div>
-           </div>`
-        + `<div class="set-field" style="margin-top:24px;">
-            <label class="set-field-lbl" style="color:#ff8b8b;margin-bottom:12px;">System Temperature Threshold</label>
-            <div style="background:rgba(18,24,38,0.7);padding:20px;border-radius:14px;border:1px solid rgba(255,255,255,0.06);">
-              <div style="display:flex;justify-content:space-between;margin-bottom:8px;">
-                <span style="font-size:14px;color:#f0f7ff;">50&deg;C</span>
-                <span style="font-size:16px;font-weight:700;color:#ff8b8b;" id="tempThreshLabel">${c.systemTempThreshold != null ? c.systemTempThreshold : 90}&deg;C</span>
-                <span style="font-size:14px;color:#f0f7ff;">100&deg;C</span>
-              </div>
-              <input type="range" data-path="telegram.systemTempThreshold" data-type="number" min="50" max="100" value="${c.systemTempThreshold != null ? c.systemTempThreshold : 90}" style="width:100%;accent-color:#ff8b8b;cursor:pointer;" oninput="document.getElementById('tempThreshLabel').innerHTML = this.value + '&deg;C'">
-              <div style="font-size:12.5px;color:#8a99a8;margin-top:10px;">
-                Background monitor tracks sustained temperature above this threshold for 10 consecutive minutes before dispatching Telegram alerts.
-              </div>
-            </div>
-           </div>`
-        + `<div class="set-field" style="margin-top:24px;">
-            <label class="set-field-lbl" style="color:#ff8b8b;margin-bottom:12px;">Test Telegram Notifications</label>
-            <div style="background:rgba(18,24,38,0.7);padding:18px 20px;border-radius:14px;border:1px solid rgba(255,255,255,0.06);">
-              <div style="font-size:13px;color:#8a99a8;margin-bottom:14px;">
-                Verify Telegram connectivity, bot credentials, and simulated system alert payloads without having to wait for actual hardware overheating.
-              </div>
-              <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
-                <button type="button" class="test-btn" data-test="telegram">Test Connection</button>
-                <button type="button" class="test-btn btn-test-alert" data-test-alert="systemTemp" style="background:rgba(255,107,107,0.18);color:#ff8b8b;border-color:rgba(255,107,107,0.35);">Send Test Temperature Alert</button>
-                <button type="button" class="test-btn btn-test-alert" data-test-alert="systemCpu" style="background:rgba(255,193,7,0.18);color:#ffc107;border-color:rgba(255,193,7,0.35);">Send Test CPU Alert</button>
-              </div>
-              <div style="margin-top:12px;"><span class="test-result" id="test-telegram"></span></div>
-            </div>
-           </div>`;
-      }
-      
-      case 'discord': {
-        const c = current.discord || {};
-        const t = c.types || {};
-        const chk = (title, path, desc, val) => `<label style="display:flex;align-items:flex-start;gap:12px;cursor:pointer;">
-            <input type="checkbox" data-path="${path}" ${val ? 'checked' : ''} style="width:20px;height:20px;accent-color:#5a62d6;margin-top:2px;cursor:pointer;">
-            <div><div style="font-size:14.5px;font-weight:700;color:#f0f7ff;">${title}</div><div style="font-size:13px;color:#8a99a8;margin-top:2px;">${desc}</div></div>
-          </label>`;
-        return guideBox('Configure Discord Webhook integration to receive rich embed updates in your server.')
-          + `<div class="set-field" style="margin-top:16px;">
-              <label class="set-field-lbl" style="color:#ff8b8b;">Enable Agent *</label>
-              <div style="margin-top:8px;"><label style="display:flex;align-items:center;gap:8px;font-size:14px;cursor:pointer;"><input type="checkbox" data-path="discord.enabled" ${c.enabled ? 'checked' : ''} style="width:18px;height:18px;accent-color:#5a62d6;cursor:pointer;"> Enable Discord integration</label></div>
-             </div>`
-          + `<div class="set-field" style="margin-top:16px;">
-              <label class="set-field-lbl">Embed Poster</label>
-              <div style="margin-top:8px;"><label style="display:flex;align-items:center;gap:8px;font-size:14px;cursor:pointer;"><input type="checkbox" data-path="discord.embedPoster" ${c.embedPoster !== false ? 'checked' : ''} style="width:18px;height:18px;accent-color:#5a62d6;cursor:pointer;"> Include poster thumbnail in message</label></div>
-             </div>`
-          + field('Webhook URL', 'discord.webhookUrl', c.webhookUrl, { ph: 'https://discord.com/api/webhooks/...', hint: 'Your Discord Webhook URL' })
-          + field('Bot Username', 'discord.botUsername', c.botUsername || 'NickSeer Bot', { hint: 'Override the webhook bot name' })
-          + field('Bot Avatar URL', 'discord.botAvatarUrl', c.botAvatarUrl, { hint: 'Optional custom avatar image URL' })
-          + field('Notification Role ID', 'discord.roleId', c.roleId, { hint: 'Role ID to mention (e.g. 1234567890)' })
-          + field('Thread ID', 'discord.threadId', c.threadId, { hint: 'Optional Thread ID to post in' })
-          + `<div class="set-field" style="margin-top:16px;">
-              <label class="set-field-lbl">Enable Mentions</label>
-              <div style="margin-top:8px;"><label style="display:flex;align-items:center;gap:8px;font-size:14px;cursor:pointer;"><input type="checkbox" data-path="discord.enableMentions" ${c.enableMentions ? 'checked' : ''} style="width:18px;height:18px;accent-color:#5a62d6;cursor:pointer;"> Ping the Notification Role ID</label></div>
-             </div>`
-          + `<div class="set-field" style="margin-top:24px;">
-              <label class="set-field-lbl" style="color:#ff8b8b;margin-bottom:12px;">Notification Types *</label>
-              <div style="display:flex;flex-direction:column;gap:16px;background:rgba(18,24,38,0.7);padding:20px;border-radius:14px;border:1px solid rgba(255,255,255,0.06);">
-                ${chk('Request Pending Approval', 'discord.types.pending', 'Send notifications when users submit new media requests which require approval.', t.pending !== false)}
-                ${chk('Request Automatically Approved', 'discord.types.autoApproved', 'Send notifications when users submit new media requests which are automatically approved.', !!t.autoApproved)}
-                ${chk('Request Approved', 'discord.types.approved', 'Send notifications when media requests are manually approved.', t.approved !== false)}
-                ${chk('Request Declined', 'discord.types.declined', 'Send notifications when media requests are declined.', !!t.declined)}
-                ${chk('Request Available', 'discord.types.available', 'Send notifications when media requests become available on Plex.', !!t.available)}
-                ${chk('Request Processing Failed', 'discord.types.failed', 'Send notifications when media requests fail to be added to Radarr or Sonarr.', !!t.failed)}
-              </div>
-             </div>`
-          + testBlock('discord');
-      }
-      case 'watchlist':
-      return guideBox("When someone you include adds a movie or series to their Plex watchlist, it appears in Requests for you to approve. Titles you already have, or that were already requested or declined, are skipped. If another app such as Seerr does the same, turn it off there or you will get everything twice.")
-      + '<div id="watchlistPane"><div class="wl-empty">Loading your Plex friends…</div></div>';
-      case 'general':
-      return guideBox('Tune global recommendation behaviors, history scan depth, and application naming.')
-      + `<div class="set-field"><label class="set-field-lbl">Recommendation Level</label>
-          <div class="seg" data-seg="recommendation.level" style="margin-top:4px;">
-            <button data-val="1" class="${current.recommendation.level == 1 ? 'active' : ''}">Level 1 · Fast Rule-based</button>
-            <button data-val="3" class="${current.recommendation.level == 3 ? 'active' : ''}">Level 3 · AI Augmented</button>
-          </div>
-        </div>
-        <div class="set-field"><label class="set-field-lbl">Design</label>
-          <div class="seg" data-seg="app.titlePage" style="margin-top:4px;">
-            <button type="button" data-val="new" class="${current.app.titlePage === 'classic' ? '' : 'active'}">New design</button>
-            <button type="button" data-val="classic" class="${current.app.titlePage === 'classic' ? 'active' : ''}">Previous design</button>
-          </div>
-          <div class="field-hint">Changes all of NickSeer, for everyone. You can switch back at any time.</div>
-        </div>
-        ${field('Application Name', 'app.name', current.app.name, { ph: 'NickSeer' })}
-        ${field('History Scan Depth', 'recommendation.historyDepth', current.recommendation.historyDepth, { type: 'number', hint: 'Number of recent watch events to analyze for user taste.' })}`;
+    case 'telegram': {
+      const c = current.telegram || {};
+      const deg = c.systemTempThreshold != null ? c.systemTempThreshold : 90;
+      return group('', toggle('Send Telegram messages', 'telegram.enabled', '', c.enabled)
+        + field('Bot token', 'telegram.botToken', c.botToken, { ph: '123456789:ABC…', hint: 'BotFather gives you this in Telegram.' })
+        + field('Chat ID', 'telegram.chatId', c.chatId, { ph: '123456789', hint: 'The person or group that gets the messages.' })
+        + toggle('Silent', 'telegram.sendSilently', 'Messages arrive without a sound.', c.sendSilently), testBlock('telegram'))
+      + notifyTypes('telegram', c.types || {}, true)
+      + group('Server temperature', row('Tell me above', 'It has to stay above this for 10 minutes.', `<div class="st-range"><input type="range" data-path="telegram.systemTempThreshold" data-type="number" min="50" max="100" value="${Number(deg)}" aria-label="Temperature"><output id="tempThreshLabel">${Number(deg)} °C</output></div>`),
+        `<div class="st-test">
+          <button type="button" class="st-btn" data-nav data-test-alert="systemTemp">Send a test heat alert</button>
+          <button type="button" class="st-btn" data-nav data-test-alert="systemCpu">Send a test processor alert</button>
+        </div>`);
+    }
+
+    case 'discord': {
+      const c = current.discord || {};
+      return group('', toggle('Post to Discord', 'discord.enabled', '', c.enabled)
+        + field('Webhook address', 'discord.webhookUrl', c.webhookUrl, { ph: 'https://discord.com/api/webhooks/…', hint: 'In Discord: Channel settings, Integrations, Webhooks.' }), testBlock('discord'))
+      + notifyTypes('discord', c.types || {}, false)
+      + group('How it looks', field('Name', 'discord.botUsername', c.botUsername || 'NickSeer Bot')
+        + field('Picture', 'discord.botAvatarUrl', c.botAvatarUrl, { ph: 'Optional', hint: 'Web address of an image.' })
+        + toggle('Show the poster', 'discord.embedPoster', '', c.embedPoster !== false)
+        + field('Thread ID', 'discord.threadId', c.threadId, { ph: 'Optional', hint: 'Post in a thread instead of the channel.' }))
+      + group('Mentions', toggle('Mention a role', 'discord.enableMentions', 'People with that role get a ping.', c.enableMentions)
+        + field('Role ID', 'discord.roleId', c.roleId, { ph: '1234567890' }));
+    }
+
+    case 'watchlist':
+      return intro('When someone you include adds a title to their Plex watchlist, it shows up in Requests for you to approve. Titles you already have, or already requested or declined, are skipped. If another app such as Seerr does this too, turn it off there or you will get everything twice.')
+      + '<div id="watchlistPane"><p class="st-empty">Loading your Plex friends…</p></div>';
+
+    case 'general':
+      return group('', field('Name', 'app.name', current.app.name, { ph: 'NickSeer' })
+        + row('Design', 'For everyone. You can switch back at any time.', seg('app.titlePage', current.app.titlePage === 'classic' ? 'classic' : 'new', [['new', 'New'], ['classic', 'Previous']])))
+      + group('Recommendations', row('Based on', '', seg('recommendation.level', current.recommendation.level, [[1, 'Ratings and history'], [3, 'AI as well']]))
+        + field('Months to look back', 'recommendation.historyMonths', current.recommendation.historyMonths, { type: 'number', hint: 'How much of each person\'s own watch history counts. Newer counts more.' }));
 
     default: return '';
   }
 }
 
-
 let plexServersCache = [];
 
 async function loadPlexServers() {
   const dropdown = document.getElementById('plexServerDropdown');
-  const refreshBtn = document.getElementById('btnRefreshPlexServers');
-  if (refreshBtn) refreshBtn.onclick = (e) => { e.preventDefault(); e.stopPropagation(); loadPlexServers(); };
-
   if (!dropdown) return;
   try {
     collect();
@@ -604,11 +510,11 @@ async function loadPlexServers() {
 
       dropdown.innerHTML = res.servers.map((s, idx) => {
         const isOwned = s.owned;
-        const badge = isOwned ? '(Owned Server)' : '(Invited / Shared)';
+        const badge = isOwned ? '(yours)' : '(shared with you)';
         const uri = s.bestUri || s.localUri || s.remoteUri || '';
         const isSelected = (currentSrvName && currentSrvName === s.name) || (currentUrl && (currentUrl === uri || currentUrl === s.localUri || currentUrl === s.remoteUri)) || (idx === 0 && !currentUrl);
-        return `<option value="${encodeURIComponent(JSON.stringify(s))}" ${isSelected ? 'selected' : ''}>${s.name} ${badge}</option>`;
-      }).join('') + '<option value="custom">Custom Server URL…</option>';
+        return `<option value="${encodeURIComponent(JSON.stringify(s))}" ${isSelected ? 'selected' : ''}>${escHTML(s.name)} ${badge}</option>`;
+      }).join('') + '<option value="custom">Other, type the address below</option>';
 
       dropdown.onchange = (e) => {
         e.preventDefault();
@@ -628,10 +534,10 @@ async function loadPlexServers() {
         } catch { /* parse error */ }
       };
     } else {
-      dropdown.innerHTML = `<option value="">${current.services?.plex?.server || 'Primary Plex Server'} (Active)</option>`;
+      dropdown.innerHTML = `<option value="">${escHTML(current.services?.plex?.server || 'Your Plex server')}</option>`;
     }
   } catch {
-    dropdown.innerHTML = `<option value="">${current.services?.plex?.server || 'Primary Plex Server'} (Active)</option>`;
+    dropdown.innerHTML = `<option value="">${escHTML(current.services?.plex?.server || 'Your Plex server')}</option>`;
   }
 }
 
@@ -657,11 +563,11 @@ async function loadArrOptions(service) {
 
     if (Array.isArray(profiles) && profiles.length && profileSel) {
       const cur = current.services[service]?.qualityProfileId;
-      profileSel.innerHTML = profiles.map((p) => `<option value="${p.id}" ${Number(p.id) === Number(cur) ? 'selected' : ''}>${p.name}</option>`).join('');
+      profileSel.innerHTML = profiles.map((p) => `<option value="${p.id}" ${Number(p.id) === Number(cur) ? 'selected' : ''}>${escHTML(p.name)}</option>`).join('');
     }
     if (Array.isArray(roots) && roots.length && rootSel) {
       const cur = current.services[service]?.rootFolder || current.services[service]?.rootFolderPath;
-      rootSel.innerHTML = roots.map((r) => `<option value="${r.path}" ${r.path === cur ? 'selected' : ''}>${r.path}</option>`).join('');
+      rootSel.innerHTML = roots.map((r) => `<option value="${escHTML(r.path)}" ${r.path === cur ? 'selected' : ''}>${escHTML(r.path)}</option>`).join('');
     }
   } catch (err) {
     console.warn('[settings] loadArrOptions failed for ' + service, err);
@@ -671,13 +577,10 @@ async function loadArrOptions(service) {
 async function loadPlexLibraries(showToast = false) {
   const listWrap = document.getElementById('plexLibPickerList');
   const discoverBtn = document.getElementById('btnLoadPlexLibs');
-  const rescanBtn = document.getElementById('btnRescanPlex');
-
-  if (discoverBtn) { discoverBtn.disabled = true; discoverBtn.textContent = '⟳ Scanning Plex…'; }
-  if (rescanBtn) { rescanBtn.disabled = true; rescanBtn.textContent = '⟳ Scanning…'; }
+  if (discoverBtn) { discoverBtn.disabled = true; discoverBtn.textContent = 'Scanning…'; }
 
   // Preserve scroll position
-  const panel = document.querySelector('.set-panel-body') || document.getElementById('settingsBody');
+  const panel = document.getElementById('settingsBody');
   const savedScroll = panel ? panel.scrollTop : 0;
 
   try {
@@ -695,60 +598,34 @@ async function loadPlexLibraries(showToast = false) {
     
     if (listWrap) {
       if (!res.ok || !res.sections || !res.sections.length) {
-        listWrap.innerHTML = `<div style="padding:10px 0;"><span class="row-sub" style="color:#ff6b6b">${escHTML(res.error || 'No movie or TV libraries found for this server.')}</span></div>`;
-        if (showToast) toast('✕ ' + (res.error || 'No libraries found'), 'bad');
+        listWrap.innerHTML = `<p class="st-empty bad">${escHTML(res.error || 'No movie or series libraries on this server.')}</p>`;
+        if (showToast) toast(res.error || 'No libraries found', 'bad');
         return;
       }
 
       const saved = current.services?.plex?.selectedLibraries || [];
-      const nowTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-      
-      listWrap.innerHTML = `
-        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;padding-bottom:10px;border-bottom:1px solid rgba(255,255,255,0.08);">
-          <div style="font-size:13.5px;font-weight:800;color:#2E9BD6;display:flex;align-items:center;gap:8px;">
-            <span>Connected Server: <b>${res.server || 'Plex Server'}</b></span>
-            <span style="background:rgba(46,155,214,0.2);color:#70c4f4;padding:2px 8px;border-radius:6px;font-size:11px;font-weight:700;">v${res.version || ''}</span>
-            <span style="background:rgba(63,185,80,0.18);color:#3fb950;padding:2px 8px;border-radius:6px;font-size:11px;font-weight:700;">✓ Synced ${nowTime}</span>
-          </div>
-          <button type="button" class="btn btn-ghost" id="btnRescanPlex" style="font-size:12px;padding:5px 14px;border-radius:8px;background:rgba(255,255,255,0.08);color:#ffffff;font-weight:700;cursor:pointer;">⟳ Re-scan</button>
-        </div>
-        ${res.sections.map((sec) => {
-          const isChecked = !saved.length || saved.includes(String(sec.key)) || saved.includes(sec.title);
-          return `
-            <label style="display:flex;align-items:center;gap:10px;font-size:13.5px;color:#f0f6fc;cursor:pointer;padding:6px 0;">
-              <input type="checkbox" class="plex-lib-cb" value="${sec.key}" data-title="${sec.title}" ${isChecked ? 'checked' : ''} />
-              <span><b>${sec.title}</b> <span style="color:#8a8f9d;font-size:12px;">(${sec.type === 'movie' ? 'Movies' : 'TV Shows'})</span></span>
-            </label>
-          `;
-        }).join('')}
-      `;
-
-      // Wire re-scan
-      const newRescan = listWrap.querySelector('#btnRescanPlex');
-      if (newRescan) newRescan.onclick = (e) => { e.preventDefault(); e.stopPropagation(); loadPlexLibraries(true); };
+      listWrap.innerHTML = res.sections.map((sec) => {
+        const isChecked = !saved.length || saved.includes(String(sec.key)) || saved.includes(sec.title);
+        return `<label class="st-row st-tog">
+            <span class="st-lbl"><span class="st-t">${escHTML(sec.title)}</span><small>${sec.type === 'movie' ? 'Movies' : 'Series'}</small></span>
+            <input type="checkbox" role="switch" class="st-sw plex-lib-cb" value="${escHTML(sec.key)}" data-title="${escHTML(sec.title)}" ${isChecked ? 'checked' : ''} />
+          </label>`;
+      }).join('');
 
       // Restore scroll
       if (panel) panel.scrollTop = savedScroll;
 
-      if (discoverBtn) {
-        discoverBtn.disabled = false;
-        discoverBtn.textContent = '✓ Synced!';
-        setTimeout(() => { if (discoverBtn) discoverBtn.textContent = 'Discover Libraries'; }, 2500);
-      }
-
       if (showToast) {
-        toast(`✓ Connected to ${res.server || 'Plex'} — ${res.sections.length} libraries synced`, 'ok');
+        toast(`${res.server || 'Plex'}: ${res.sections.length} ${res.sections.length === 1 ? 'library' : 'libraries'} found`, 'ok');
       }
     }
   } catch (e) {
     if (listWrap) {
-      listWrap.innerHTML = `<div style="padding:10px 0;"><span class="row-sub" style="color:#ff6b6b">${escHTML(e.message)}</span></div>`;
+      listWrap.innerHTML = `<p class="st-empty bad">${escHTML(e.message)}</p>`;
     }
-    if (showToast) toast('✕ ' + e.message, 'bad');
+    if (showToast) toast(e.message, 'bad');
   } finally {
-    if (discoverBtn) { discoverBtn.disabled = false; }
-    const curRescan = document.getElementById('btnRescanPlex');
-    if (curRescan) { curRescan.disabled = false; curRescan.textContent = '⟳ Re-scan'; }
+    if (discoverBtn) { discoverBtn.disabled = false; discoverBtn.textContent = 'Scan again'; }
   }
 }
 
@@ -761,51 +638,20 @@ async function loadUsers() {
     return;
   }
   const users = data.users || [];
-  pane.innerHTML = `
-    <!-- Dedicated Gold Import from Plex Card -->
-    <div style="background:linear-gradient(135deg,rgba(229,160,13,0.14),rgba(46,155,214,0.12));border:1px solid rgba(229,160,13,0.35);border-radius:14px;padding:16px 18px;margin-bottom:18px;display:flex;align-items:center;justify-content:space-between;gap:16px;">
-      <div>
-        <div style="font-size:14.5px;font-weight:800;color:#f5c518;display:flex;align-items:center;gap:8px;">
-          <span>Import Users & Friends from Plex</span>
-        </div>
-        <div style="font-size:12.5px;color:#c9d1d9;margin-top:3px;">Automatically import your Plex home users and shared friends as NickSeer accounts.</div>
-      </div>
-      <button type="button" class="btn btn-gold" id="importPlexUsersBtn" style="background:linear-gradient(135deg,#e5a00d,#f5c518);color:#1a1500;font-weight:900;padding:9px 18px;border-radius:10px;cursor:pointer;flex-shrink:0;border:none;">
-        Import from Plex
-      </button>
-    </div>
-
-    <!-- Require Login Switch -->
-    <div class="set-field" style="display:flex;align-items:center;justify-content:space-between;margin-bottom:18px;background:rgba(255,255,255,0.03);padding:14px 18px;border-radius:14px;border:1px solid rgba(255,255,255,0.08);">
-      <div>
-        <label class="set-field-lbl" style="margin:0;font-size:14px;font-weight:800;">Require login for NickSeer</label>
-        <div class="field-hint" style="font-size:12px;color:#8b949e;margin-top:2px;">When active, users must authenticate to view library and request media.</div>
-      </div>
-      <div class="seg" id="authToggle">
-        <button data-val="off" class="${data.enabled ? '' : 'active'}">Off</button>
-        <button data-val="on" class="${data.enabled ? 'active' : ''}">On</button>
-      </div>
-    </div>
-
-    <!-- User Accounts List -->
-    <div style="font-size:13px;font-weight:800;text-transform:uppercase;letter-spacing:0.06em;color:#9aa0ad;margin-bottom:10px;">User Accounts</div>
-    <div id="userList">${users.map(userRow).join('') || '<p class="row-sub">No user accounts created yet.</p>'}</div>
-
-    <!-- Add New User -->
-    <div style="font-size:13px;font-weight:800;text-transform:uppercase;letter-spacing:0.06em;color:#9aa0ad;margin-top:24px;margin-bottom:10px;">Add New User</div>
-    <div class="row-2" style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
-      <div class="set-field"><label class="set-field-lbl">Username</label><input class="set-input" id="nu-name" placeholder="e.g. maria" autocomplete="off" /></div>
-      <div class="set-field"><label class="set-field-lbl">Password</label><input class="set-input" id="nu-pass" type="password" placeholder="choose a password" autocomplete="new-password" /></div>
-    </div>
-    <div class="set-field" style="display:flex;align-items:center;justify-content:space-between;margin-top:4px;">
-      <div>
-        <label class="set-field-lbl">Role</label>
-        <div class="field-hint">Admins can access settings, approve requests, and manage users.</div>
-      </div>
-      <div class="seg" id="nu-role"><button data-val="user" class="active">User</button><button data-val="admin">Admin</button></div>
-    </div>
-    <div style="margin-top:14px;"><button class="btn btn-primary" id="nu-btn" style="padding:9px 20px;font-size:13.5px;font-weight:700;">＋ Create User</button></div>
-  `;
+  pane.innerHTML = group('', `
+      <div class="st-row"><div class="st-lbl"><span class="st-t">Ask people to sign in</span><small>When off, anyone on your network can open NickSeer.</small></div>
+        <div class="st-ctl"><div class="seg" id="authToggle">
+          <button type="button" data-nav data-val="off" class="${data.enabled ? '' : 'active'}">Off</button>
+          <button type="button" data-nav data-val="on" class="${data.enabled ? 'active' : ''}">On</button>
+        </div></div></div>
+      <div class="st-row"><div class="st-lbl"><span class="st-t">Add people from Plex</span><small>Your Plex home and the friends you share with.</small></div>
+        <div class="st-ctl"><button type="button" class="st-btn" data-nav id="importPlexUsersBtn">Import from Plex</button></div></div>`)
+    + `<section class="st-group"><h4>People</h4><div class="st-box" id="userList">${users.map(userRow).join('') || '<p class="st-empty">No accounts yet.</p>'}</div></section>`
+    + group('Add someone', row('Name', '', '<input class="st-in" id="nu-name" placeholder="maria" autocomplete="off" autocapitalize="off" spellcheck="false" />', 'nu-name')
+      + row('Password', '', '<input class="st-in" id="nu-pass" type="password" autocomplete="new-password" />', 'nu-pass')
+      + row('Role', 'Admins can change settings, approve requests and manage people.', '<div class="seg" id="nu-role"><button type="button" data-nav data-val="user" class="active">User</button><button type="button" data-nav data-val="admin">Admin</button></div>'),
+      '<div class="st-test"><button type="button" class="st-btn" data-nav id="nu-btn">Add account</button></div>');
+  pane.querySelectorAll('#nu-role button').forEach((b) => { b.onclick = () => pane.querySelectorAll('#nu-role button').forEach((x) => x.classList.toggle('active', x === b)); });
 
   // Wire Import from Plex button
   const importBtn = document.getElementById('importPlexUsersBtn');
@@ -813,19 +659,19 @@ async function loadUsers() {
     importBtn.onclick = async (e) => {
       e.preventDefault();
       importBtn.disabled = true;
-      importBtn.textContent = '⟳ Importing from Plex…';
+      importBtn.textContent = 'Importing…';
       try {
         const res = await fetch('/api/auth/plex/import', { method: 'POST', headers: authHeaders() }).then(r => r.json());
         if (res.ok) {
-          toast(`✓ Imported ${res.imported} users from Plex`, 'ok');
+          toast(`Imported ${res.imported} users from Plex`, 'ok');
           loadUsers();
         } else {
-          toast('✕ ' + (res.error || 'Plex import failed'), 'bad');
+          toast((res.error || 'Plex import failed'), 'bad');
           importBtn.disabled = false;
           importBtn.textContent = 'Import from Plex';
         }
       } catch (err) {
-        toast('✕ ' + err.message, 'bad');
+        toast(err.message, 'bad');
         importBtn.disabled = false;
         importBtn.textContent = 'Import from Plex';
       }
@@ -840,7 +686,7 @@ async function loadUsers() {
         const val = b.dataset.val === 'on';
         toggle.querySelectorAll('button').forEach((x) => x.classList.toggle('active', x === b));
         const res = await fetch('/api/auth/enable', { method: 'POST', headers: { 'Content-Type': 'application/json', ...authHeaders() }, body: JSON.stringify({ enabled: val }) }).then((r) => r.json());
-        toast(res.enabled ? '✓ Login required for NickSeer' : '✓ Open access mode enabled', 'ok');
+        toast(res.enabled ? 'People now have to sign in' : 'Sign-in is off', 'ok');
       };
     });
   }
@@ -854,8 +700,8 @@ async function loadUsers() {
       const role = document.querySelector('#nu-role .active')?.dataset.val || 'user';
       if (!name || !pass) return toast('Username and password required', 'bad');
       const res = await fetch('/api/auth/users', { method: 'POST', headers: { 'Content-Type': 'application/json', ...authHeaders() }, body: JSON.stringify({ username: name, password: pass, role }) }).then((r) => r.json());
-      if (res.ok) { toast(`✓ User "${name}" created`, 'ok'); loadUsers(); }
-      else toast('✕ ' + (res.error || 'failed'), 'bad');
+      if (res.ok) { toast(`User "${name}" created`, 'ok'); loadUsers(); }
+      else toast((res.error || 'That did not work'), 'bad');
     };
   }
 
@@ -872,7 +718,7 @@ function wireUserRows() {
       const username = sel.dataset.user;
       const role = sel.value;
       const r = await fetch('/api/auth/users/role', { method: 'POST', headers: { 'Content-Type': 'application/json', ...authHeaders() }, body: JSON.stringify({ username, role }) }).then((x) => x.json());
-      toast(r.ok ? `✓ ${username} set to ${role}` : (r.error || 'failed'), r.ok ? 'ok' : 'bad');
+      toast(r.ok ? `${username} set to ${role}` : (r.error || 'failed'), r.ok ? 'ok' : 'bad');
       // Refused (e.g. the only admin): redraw so the list shows the real role.
       if (!r.ok) loadUsers();
     };
@@ -884,7 +730,7 @@ function wireUserRows() {
       const np = prompt(`New password for ${username}:`);
       if (!np) return;
       const r = await fetch('/api/auth/users/password', { method: 'POST', headers: { 'Content-Type': 'application/json', ...authHeaders() }, body: JSON.stringify({ username, password: np }) }).then((x) => x.json());
-      toast(r.ok ? `✓ Password updated for ${username}` : (r.error || 'failed'), r.ok ? 'ok' : 'bad');
+      toast(r.ok ? `Password updated for ${username}` : (r.error || 'failed'), r.ok ? 'ok' : 'bad');
     };
   });
 
@@ -893,7 +739,7 @@ function wireUserRows() {
       const username = b.dataset.del;
       if (!confirm(`Delete user ${username}?`)) return;
       const r = await fetch('/api/auth/users/delete', { method: 'POST', headers: { 'Content-Type': 'application/json', ...authHeaders() }, body: JSON.stringify({ username }) }).then((x) => x.json());
-      if (r.ok) { toast(`✓ Deleted ${username}`, 'ok'); loadUsers(); }
+      if (r.ok) { toast(`Deleted ${username}`, 'ok'); loadUsers(); }
       else toast(r.error || 'Could not delete', 'bad');
     };
   });
@@ -905,25 +751,18 @@ function userRow(u) {
   const name = escHTML(u.username || '');
   const initials = escHTML((u.username || '?').slice(0, 2).toUpperCase());
   const isAdmin = u.role === 'admin';
-  // Accounts imported from Plex have no password (audit S6).
-  const noPw = u.password === false
-    ? `<div class="field-hint" style="margin:2px 0 0;font-size:12px;white-space:nowrap;">No password · signs in with Plex</div>` : '';
   return `
-    <div class="user-row" data-user="${name}">
-      <div class="user-av">${initials}</div>
-      <div class="user-info">
-        <div style="min-width:0"><div class="user-name">${name}</div>${noPw}</div>
-        <div class="user-role-wrap">
-          <select class="custom-select role-select" data-user="${name}">
-            <option value="admin" ${isAdmin ? 'selected' : ''}>Admin</option>
-            <option value="user" ${!isAdmin ? 'selected' : ''}>User</option>
-          </select>
-        </div>
-      </div>
-      <div class="user-actions">
-        <button type="button" class="mini-btn btn-change-pw" data-pw="${name}">${u.password === false ? 'Set password' : 'Change password'}</button>
-        <button type="button" class="mini-btn danger btn-del-user" data-del="${name}">Delete</button>
-      </div>
+    <div class="st-user" data-user="${name}">
+      <span class="st-av" aria-hidden="true">${initials}</span>
+      <span class="st-lbl"><span class="st-t">${name}</span>${u.password === false ? '<small>Signs in with Plex</small>' : ''}</span>
+      <select class="st-in role-select" data-user="${name}" aria-label="Role of ${name}">
+        <option value="admin" ${isAdmin ? 'selected' : ''}>Admin</option>
+        <option value="user" ${!isAdmin ? 'selected' : ''}>User</option>
+      </select>
+      <span class="st-acts">
+        <button type="button" class="st-btn small" data-nav data-pw="${name}">${u.password === false ? 'Set password' : 'Change password'}</button>
+        <button type="button" class="st-btn small bad" data-nav data-del="${name}">Delete</button>
+      </span>
     </div>
   `;
 }
@@ -932,6 +771,8 @@ function wireSegs() {
   document.querySelectorAll('#settingsBody [data-seg]:not(#authToggle):not(#nu-role) button').forEach((b) => b.addEventListener('click', () => {
     b.parentElement.querySelectorAll('button').forEach((x) => x.classList.remove('active'));
     b.classList.add('active');
+    if (b.parentElement.dataset.seg === 'ai.provider') showProvider();
+    edited.add(activeTab); drawNote();
   }));
 }
 
@@ -970,7 +811,7 @@ async function testService(service, alertType = null) {
   collect();
   const out = document.getElementById('test-' + service);
   if (out) {
-    out.innerHTML = '<span class="sp">⟳</span> ' + (alertType ? 'Sending test alert…' : 'Testing…');
+    out.textContent = alertType ? 'Sending…' : 'Testing…';
     out.className = 'test-result';
   }
   try {
@@ -986,25 +827,25 @@ async function testService(service, alertType = null) {
     if (r.ok) {
       if (out) {
         let msg = 'Connected';
-        if (alertType === 'systemTemp') msg = 'Test temperature alert sent to Telegram!';
-        else if (alertType === 'systemCpu') msg = 'Test CPU alert sent to Telegram!';
+        if (alertType === 'systemTemp') msg = 'Test heat alert sent';
+        else if (alertType === 'systemCpu') msg = 'Test processor alert sent';
         else if (r.message) msg = r.message;
-        else if (r.version) msg = 'v' + r.version;
+        else if (r.version) msg = 'Connected, version ' + r.version;
         else if (r.server || r.status || r.sample) msg = r.server || r.status || r.sample;
-        out.textContent = '✓ ' + msg;
+        out.textContent = msg;
         out.className = 'test-result ok';
       }
       if (service === 'radarr' || service === 'sonarr') loadArrOptions(service);
       if (service === 'plex') loadPlexLibraries();
     } else {
       if (out) {
-        out.textContent = '✕ ' + (r.error || 'Failed');
+        out.textContent = r.error || 'No connection';
         out.className = 'test-result bad';
       }
     }
   } catch (e) {
     if (out) {
-      out.textContent = '✕ ' + e.message;
+      out.textContent = e.message;
       out.className = 'test-result bad';
     }
   }
@@ -1030,11 +871,11 @@ async function save(firstRun) {
   }).then((x) => x.json());
 
   if (r.ok) {
-    toast('Settings saved successfully', 'ok');
+    toast('Settings saved', 'ok');
     closeSettings();
     document.dispatchEvent(new CustomEvent('settings:saved'));
   } else {
-    toast(r.error || 'Save failed', 'bad');
+    toast(r.error || 'Could not save', 'bad');
   }
 }
 
@@ -1049,10 +890,10 @@ function stripMasked(obj) {
 document.getElementById('settingsBtn')?.addEventListener('click', () => openSettings(false));
 document.addEventListener('nav:back', () => {
   const el = document.getElementById('settings');
-  if (el && !el.classList.contains('hidden')) closeSettings();
+  if (!el || el.classList.contains('hidden')) return;
+  // On a phone, back goes from a page to the list first.
+  const back = el.querySelector('#settingsBack');
+  if (back?.offsetParent && el.querySelector('.st-open:not(.st-first)')) backToList(); else closeSettings();
 });
 
 export { closeSettings };
-
-
-

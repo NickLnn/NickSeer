@@ -51,10 +51,56 @@ export async function testWithSections(custom = {}) {
   };
 }
 
-export async function history(limit = 300) {
-  const data = await call('/status/sessions/history/all', { sort: 'viewedAt:desc', 'X-Plex-Container-Start': 0, 'X-Plex-Container-Size': limit });
-  const items = data?.MediaContainer?.Metadata || [];
-  return items.map((m) => ({ title: m.title || m.grandparentTitle, type: m.type === 'episode' ? 'show' : m.type, grandparentTitle: m.grandparentTitle, year: m.year, viewedAt: m.viewedAt, guid: m.guid }));
+// This lists what EVERYONE on the server watched. Pass `accountId` (from
+// accountIdFor) for one person. Plex only lists finished plays here.
+export async function history(limit = 300, accountId = null) {
+  const params = { sort: 'viewedAt:desc', 'X-Plex-Container-Start': 0, 'X-Plex-Container-Size': limit };
+  if (accountId != null) params.accountID = accountId;
+  const data = await call('/status/sessions/history/all', params, {}, 15000);
+  const keyOf = (k) => /(\d+)$/.exec(String(k || ''))?.[1] || null;
+  return (data?.MediaContainer?.Metadata || [])
+    // Checked again here: a server that ignored the filter would mix people.
+    .filter((m) => accountId == null || String(m.accountID) === String(accountId))
+    .map((m) => ({ title: m.title || m.grandparentTitle, type: m.type === 'episode' ? 'show' : m.type, grandparentTitle: m.grandparentTitle, year: m.year || Number(String(m.originallyAvailableAt || '').slice(0, 4)) || undefined, viewedAt: m.viewedAt, date: m.viewedAt, guid: m.guid, ratingKey: m.ratingKey, showKey: keyOf(m.grandparentKey), userId: m.accountID }));
+}
+
+// What Plex itself has marked as watched for the person this key belongs to,
+// and every title they can open. Knows more than any history: things watched
+// before Tautulli existed, and things ticked off by hand.
+export async function marksFor(token) {
+  const { base } = cfg();
+  const ask = async (p) => {
+    const res = await fetch(base + p, { headers: { Accept: 'application/json', 'X-Plex-Token': token }, signal: AbortSignal.timeout(SECTION_TIMEOUT_MS) });
+    if (!res.ok) throw new Error(`plex ${res.status}`);
+    return (await res.json())?.MediaContainer || {};
+  };
+  const visible = new Set(), watched = [];
+  for (const sec of (await ask('/library/sections')).Directory || []) {
+    if (!['movie', 'show'].includes(sec.type)) continue;
+    for (const m of (await ask(`/library/sections/${encodeURIComponent(sec.key)}/all`)).Metadata || []) {
+      visible.add(String(m.ratingKey));
+      const done = Number(m.type === 'show' ? m.viewedLeafCount : m.viewCount) || 0;
+      if (!done && !m.viewOffset) continue;
+      watched.push({ media: m.type === 'show' ? 'tv' : 'movie', title: m.title, year: Number(m.year) || 0, key: String(m.ratingKey), done, rating: Number(m.userRating) || 0 });
+    }
+  }
+  return { visible, watched };
+}
+export const ownerToken = () => cfg().token;
+
+// The number Plex uses for a person in its history, or null if unknown.
+// Friends keep their plex.tv number; the server's owner is always number 1.
+export function pickAccount(accounts, { plexId, name }) {
+  const lower = String(name || '').trim().toLowerCase();
+  const byName = lower ? accounts.find((a) => String(a.name || '').trim().toLowerCase() === lower) : null;
+  if (plexId) {
+    if (accounts.some((a) => String(a.id) === String(plexId))) return Number(plexId);
+    return byName && Number(byName.id) === 1 ? 1 : null;
+  }
+  return byName ? Number(byName.id) : null;
+}
+export async function accountIdFor(who) {
+  return pickAccount((await call('/accounts'))?.MediaContainer?.Account || [], who);
 }
 
 export function normalizeTitle(t) {
@@ -166,7 +212,9 @@ async function scan() {
           server,
           machineIdentifier,
           section: sec.title,
-          collections: (it.Collection || []).map(c => c.tag).filter(Boolean)
+          collections: (it.Collection || []).map(c => c.tag).filter(Boolean),
+          genres: (it.Genre || []).map(g => g.tag).filter(Boolean),
+          score: Number(it.audienceRating || it.rating || 0)
         };
 
         let hasAnyMatch = false;
@@ -491,7 +539,7 @@ export async function forceScan() {
   return { ok: true, triggered: scanned, detail };
 }
 
-export default { itemFiles, showFiles, seasonCounts, test, testWithSections, sections, history, libraryMap, libraryTmdbIds, libraryDetail, libraryScanState, invalidateLibrary, forceScan, isMediaInLibrary, normalizeTitle };
+export default { itemFiles, showFiles, seasonCounts, test, testWithSections, sections, history, accountIdFor, marksFor, ownerToken, libraryMap, libraryTmdbIds, libraryDetail, libraryScanState, invalidateLibrary, forceScan, isMediaInLibrary, normalizeTitle };
 
 
 
