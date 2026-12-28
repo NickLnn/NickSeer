@@ -1,0 +1,331 @@
+// finder.js — finds titles for the quick picks and for a question in someone's
+// own words (ask.js). An AI may read the question, but the search below is
+// NickSeer's own: the library, TMDB and this ONE person's history decide what is
+// owned, what was seen and what fits. No AI is needed for the quick picks.
+import engine, { tasteFilter, genreAffinity } from './engine.js';
+import tmdb from '../services/tmdb.js';
+import plex from '../services/plex.js';
+import store from '../services/tastestore.js';
+import { cached, TTL_DAY } from '../lib/cache.js';
+import { mapLimit } from '../lib/async.js';
+
+const FANOUT = 8;
+const LOOK = 60;          // titles looked up one by one (for their length)
+
+// name: [film number, series number, the names Plex uses]
+export const GENRES = {
+  action: [28, 10759, ['action', 'action/adventure', 'action & adventure']], adventure: [12, 10759, ['adventure', 'action/adventure', 'action & adventure']],
+  animation: [16, 16, ['animation', 'anime']], comedy: [35, 35, ['comedy']], crime: [80, 80, ['crime']], documentary: [99, 99, ['documentary']],
+  drama: [18, 18, ['drama']], family: [10751, 10751, ['family', 'children']], fantasy: [14, 10765, ['fantasy', 'sci-fi & fantasy']],
+  history: [36, 0, ['history']], horror: [27, 0, ['horror']], music: [10402, 0, ['music', 'musical']], mystery: [9648, 9648, ['mystery']],
+  romance: [10749, 0, ['romance']], 'sci-fi': [878, 10765, ['science fiction', 'sci-fi', 'sci-fi & fantasy']], thriller: [53, 0, ['thriller', 'suspense']],
+  war: [10752, 10768, ['war', 'war & politics']], western: [37, 37, ['western']], reality: [0, 10764, ['reality']], kids: [10751, 10762, ['children', 'family']]
+};
+const NAMES = Object.keys(GENRES);
+const idOf = (g, media) => GENRES[g][media === 'tv' ? 1 : 0];
+const nameOf = (id, media) => NAMES.find((g) => idOf(g, media) === id);
+const upper = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+
+// ---------------------------------------------------------------------------
+// What is asked for. Whatever comes in (an AI's answer, or the page), only
+// known fields with sane values go on.
+// ---------------------------------------------------------------------------
+const list = (v, max, len = 80) => [...new Set((Array.isArray(v) ? v : v ? [v] : []).map((x) => String(x ?? '').replace(/\s+/g, ' ').trim().slice(0, len)).filter(Boolean))].slice(0, max);
+const num = (v, lo, hi) => { const n = Math.round(Number(v)); return v != null && v !== '' && Number.isFinite(n) && n >= lo && n <= hi ? n : null; };
+const kinds = (v) => list(v, 6).map((g) => g.toLowerCase().replace(/^(science fiction|scifi|sf)$/, 'sci-fi').replace(/^animated$|^anime$/, 'animation')).filter((g) => GENRES[g]);
+export function clean(o = {}) {
+  o = o && typeof o === 'object' ? o : {};
+  const s = {
+    media: ['movie', 'tv'].includes(o.media) ? o.media : '',
+    genres: kinds(o.genres), without: kinds(o.without),
+    maxMin: num(o.maxMin, 10, 600), minMin: num(o.minMin, 10, 600), from: num(o.from, 1900, 2100), to: num(o.to, 1900, 2100),
+    lang: /^[a-z]{2}$/.test(o.lang || '') ? o.lang : '',
+    people: list(o.people, 3), like: list(o.like, 3), titles: list(o.titles, 6), words: list(o.words, 3, 40),
+    library: o.library === true ? true : o.library === false ? false : null,
+    seen: o.seen === 'yes' ? 'yes' : '', sort: ['best', 'new'].includes(o.sort) ? o.sort : ''
+  };
+  s.without = s.without.filter((g) => !s.genres.includes(g));
+  return s;
+}
+export const isEmpty = (s) => !s.genres.length && !s.without.length && !s.maxMin && !s.minMin && !s.from && !s.to && !s.lang && !s.people.length && !s.like.length && !s.titles.length && !s.words.length && s.library === null && !s.seen && !s.sort && !s.media;
+
+export const clock = (m) => (m < 60 ? `${m} min` : m % 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m / 60} h`);
+const language = (l) => { try { return new Intl.DisplayNames(['en'], { type: 'language' }).of(l); } catch { return l; } };
+// What NickSeer understood, one removable piece each.
+export function describe(s) {
+  const out = [], add = (id, label) => out.push({ id, label });
+  if (s.media) add('media', s.media === 'tv' ? 'Series' : 'Movies');
+  for (const g of s.genres) add('genres:' + g, upper(g));
+  for (const g of s.without) add('without:' + g, 'No ' + g);
+  if (s.maxMin) add('maxMin', 'Up to ' + clock(s.maxMin));
+  if (s.minMin) add('minMin', 'At least ' + clock(s.minMin));
+  if (s.from && s.to) add('years', s.from === s.to ? String(s.from) : `${s.from} to ${s.to}`);
+  else if (s.from) add('years', `From ${s.from}`); else if (s.to) add('years', `Up to ${s.to}`);
+  if (s.lang) add('lang', language(s.lang));
+  for (const p of s.people) add('people:' + p, p);
+  for (const l of s.like) add('like:' + l, 'Like ' + l);
+  for (const w of s.words) add('words:' + w, upper(w));
+  if (s.library !== null) add('library', s.library ? 'In your library' : 'Not in your library');
+  if (s.seen) add('seen', 'Seen before');
+  if (s.sort) add('sort', s.sort === 'new' ? 'Newest first' : 'Best rated');
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// The person: history, library, what they never want to see
+// ---------------------------------------------------------------------------
+async function personOf(userId) {
+  const t = await cached(`finder:person:${String(userId || '').toLowerCase()}`, 10 * 60 * 1000, async () => {
+    const t = await engine.tasteOf(userId || undefined, { max: 12 });
+    // Nobody signed in and several people's plays: nobody's history to use.
+    const mixed = !userId && new Set(t.items.map((h) => h.userId).filter((x) => x != null)).size > 1;
+    const seeds = mixed ? [] : t.seeds;
+    return { ...t, items: null, titles: null, seeds, mixed, taste: tasteFilter(seeds), affinity: genreAffinity(seeds) };
+  });
+  // Marked in the last ten minutes: counts at once.
+  const no = store.notInterested(userId), saw = store.seenElsewhere(userId);
+  const visible = (e) => e?.ratingKey && (!t.marks || t.marks.visible.has(String(e.ratingKey)));
+  return {
+    ...t, no,
+    seenIt: (c, e) => saw.has(`${c.media}:${c.id}`) || (!t.mixed && t.seen.has(c, e?.ratingKey)),
+    // In the library AND in a part of it this person can open.
+    entryOf: (c) => { const e = t.map ? plex.isMediaInLibrary(t.map, { id: c.id, media: c.media, title: c.title || c.name, originalTitle: c.original_title || c.original_name, year: yearOf(c) || '' }) : null; return visible(e) ? e : null; },
+    owned: (c) => !!(t.map && plex.isMediaInLibrary(t.map, { id: c.id, media: c.media, title: c.title || c.name, year: yearOf(c) || '' })),
+    visible
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Titles
+// ---------------------------------------------------------------------------
+const yearOf = (c) => Number(String(c.release_date || c.first_air_date || '').slice(0, 4)) || 0;
+const quality = (c) => { const v = c.vote_count || 0; return Math.max(0, Math.min(1, ((v * (c.vote_average || 0) + 200 * 6.5) / (v + 200) - 5.5) / 3)); };
+const look = (media, id) => cached(`finder:look:${media}:${id}`, 7 * TTL_DAY, async () => {
+  const d = await tmdb.brief(media, id), out = { id: Number(id), media, genre_ids: (d.genres || []).map((g) => g.id) };
+  for (const k of ['title', 'name', 'original_title', 'original_name', 'release_date', 'first_air_date', 'poster_path', 'backdrop_path', 'overview', 'vote_average', 'vote_count', 'original_language']) if (d[k] != null) out[k] = d[k];
+  out.minutes = Number(d.runtime || d.episode_run_time?.[0] || d.last_episode_to_air?.runtime) || 0;
+  return out;
+});
+const recsOf = (media, id) => cached(`finder:recs:${media}:${id}`, TTL_DAY, async () => (await tmdb.recommendations(media, id)).results || []);
+const firstOf = (kind, name) => cached(`finder:${kind}:${name.toLowerCase()}`, 7 * TTL_DAY, async () => { const l = (await tmdb.search(name, kind)).results || []; return l.find((x) => String(x.name).toLowerCase() === name.toLowerCase()) || l[0] || null; });
+const discover = (media, params) => cached(`finder:discover:${media}:${JSON.stringify(params)}`, TTL_DAY / 2, async () => ((await tmdb.discover(media, params)).results || []).map((c) => ({ ...c, media })));
+const quiet = (p, or) => p.catch((e) => { console.warn('[finder]', String(e.message).slice(0, 120)); return or; });
+const today = () => new Date().toISOString().slice(0, 10);
+
+// Films and series by turns, each in its own order, so neither fills the page.
+export function mixed(l) {
+  const tv = l.filter((x) => x.media === 'tv'), film = l.filter((x) => x.media !== 'tv');
+  const [a, b] = l[0]?.media === 'tv' ? [tv, film] : [film, tv];
+  return Array.from({ length: Math.max(a.length, b.length) }, (_, i) => [a[i], b[i]]).flat().filter(Boolean);
+}
+const wants = (s) => (s.media ? [s.media] : ['movie', 'tv']);
+const hasAll = (c, names) => names.every((g) => { const id = idOf(g, c.media); return !id || (c.genre_ids || []).includes(id); });
+// TMDB has no horror, romance or thriller for series, so only a list made for
+// that word can be trusted to have it.
+const unsure = (s, media) => s.genres.some((g) => !idOf(g, media));
+const hasAny = (c, names) => names.some((g) => (c.genre_ids || []).includes(idOf(g, c.media)));
+
+async function fromTmdb(s, pages) {
+  const words = (await mapLimit(s.words.concat(s.media === 'tv' ? s.genres.filter((g) => !idOf(g, 'tv')) : []), 4, (w) => quiet(firstOf('keyword', w), null))).filter(Boolean).map((w) => w.id);
+  const jobs = [];
+  for (const media of wants(s)) {
+    const names = s.genres.filter((g) => idOf(g, media));
+    // A series has no "horror" on TMDB; without a word for it, it cannot be found.
+    if (s.genres.length > names.length && !words.length) continue;
+    const date = media === 'movie' ? 'primary_release_date' : 'first_air_date';
+    const p = { include_adult: 'false', sort_by: s.sort === 'best' ? 'vote_average.desc' : s.sort === 'new' ? `${date}.desc` : 'popularity.desc', 'vote_count.gte': s.sort === 'best' ? 1000 : s.lang && s.lang !== 'en' ? 40 : 150, 'vote_average.gte': 6 };
+    if (names.length) p.with_genres = [...new Set(names.map((g) => idOf(g, media)))].join(',');
+    const not = s.without.map((g) => idOf(g, media)).filter(Boolean); if (not.length) p.without_genres = [...new Set(not)].join(',');
+    // A length is a film's length, or one episode's. TMDB does not know it for many
+    // series, so a limit every episode meets is checked below instead.
+    const time = media === 'movie' || s.minMin || s.maxMin < 75;
+    if (s.maxMin && time) p['with_runtime.lte'] = s.maxMin;
+    if ((s.minMin || s.maxMin) && time) p['with_runtime.gte'] = s.minMin || (media === 'movie' ? 60 : 5);
+    if (s.from) p[`${date}.gte`] = `${s.from}-01-01`;
+    p[`${date}.lte`] = s.to && s.to < new Date().getFullYear() ? `${s.to}-12-31` : today();
+    if (s.lang) p.with_original_language = s.lang;
+    if (words.length) p.with_keywords = words.join('|');
+    for (let page = 1; page <= pages; page++) jobs.push([media, { ...p, page }]);
+    // Several subjects: what has all of them goes before what has one.
+    if (words.length > 1) jobs.push([media, { ...p, with_keywords: words.join(','), 'vote_count.gte': 40, page: 1 }, 3]);
+  }
+  return (await mapLimit(jobs, FANOUT, async ([m, p, base]) => { const l = await quiet(discover(m, p), []); return base ? l.map((c) => ({ ...c, base })) : l; })).flat();
+}
+// "Tom Hanks, Christmas, train": the title that is about all of it goes first,
+// with the words it matched as its reason. Nothing matches: all stay, and the page
+// says so. TMDB's own subjects count (films only), and words in the title or story.
+const plainWord = (w) => w.toLowerCase().replace(/[^\p{L}\p{N} ]/gu, '').replace(/s$/, '');
+async function about(list, words, ids = []) {
+  if (!words.length || !list.length) return list;
+  const sets = await mapLimit(words, 3, async (w) => {
+    const k = await quiet(firstOf('keyword', w), null);
+    if (!k) return new Set();
+    // Series cannot be asked for by person, so those go by their title and story.
+    const ask = ids.length ? [['movie', { with_people: ids.join('|'), with_keywords: k.id }]]
+      : [...new Set(list.map((c) => c.media))].flatMap((m) => [1, 2, 3, 4].map((page) => [m, { with_keywords: k.id, sort_by: 'vote_count.desc', page }]));
+    return new Set((await mapLimit(ask, 4, ([m, p]) => quiet(discover(m, p), []))).flat().map((c) => `${c.media}:${c.id}`));
+  });
+  return list.map((c) => {
+    const text = ` ${c.title || c.name || ''} ${c.overview || ''} `.toLowerCase();
+    const got = words.filter((w, i) => sets[i].has(`${c.media}:${c.id}`) || (plainWord(w) && new RegExp(`(?<![\\p{L}\\p{N}])${plainWord(w)}(?:s|es)?(?![\\p{L}\\p{N}])`, 'u').test(text)));
+    return got.length ? { ...c, hits: got.length, all: got.length === words.length, lead: `${c.lead}, ${got.join(' and ').toLowerCase()}` } : c;
+  });
+}
+async function fromPeople(s) {
+  const out = [], ids = [];
+  await mapLimit(s.people, 3, async (name) => {
+    const who = await quiet(firstOf('person', name), null);
+    if (!who) return;
+    ids.push(who.id);
+    const d = await quiet(cached(`finder:credits:${who.id}`, TTL_DAY, async () => { const c = (await tmdb.person(who.id)).combined_credits || {}; return { cast: c.cast || [], crew: c.crew || [] }; }), { cast: [], crew: [] });
+    const cast = d.cast.filter((c) => !/^(self|himself|herself|themselves)\b/i.test(c.character || '') && (c.media_type === 'movie' || (c.episode_count || 0) >= 4));
+    const crew = d.crew.filter((c) => ['Director', 'Creator', 'Writer', 'Screenplay'].includes(c.job));
+    for (const [from, lead] of [[cast, 'With '], [crew, 'By ']]) for (const c of from) out.push({ ...c, media: c.media_type === 'tv' ? 'tv' : 'movie', lead: lead + who.name, who: who.name, base: 1 });
+  });
+  // Two people named: only what they made together, when there is any.
+  const by = new Map();
+  for (const c of out) { const k = `${c.media}:${c.id}`; if (!by.has(k)) by.set(k, new Set()); by.get(k).add(c.who); }
+  const both = out.filter((c) => by.get(`${c.media}:${c.id}`).size === s.people.length);
+  return about(both.length ? both.map((c) => (s.people.length > 1 ? { ...c, lead: 'With ' + [...by.get(`${c.media}:${c.id}`)].join(' and ') } : c)) : out, s.words, ids);
+}
+async function fromLike(s) {
+  const lists = await mapLimit(s.like, 3, async (name) => {
+    const hits = ((await quiet(tmdb.search(name), {})).results || []).filter((h) => ['movie', 'tv'].includes(h.media_type));
+    // "Dark" is Dark, not Dark Shadows; and a series when they want a series.
+    const same = hits.filter((h) => [h.title, h.name, h.original_title, h.original_name].some((n) => n && n.toLowerCase() === name.toLowerCase()));
+    const hit = same.find((h) => h.media_type === s.media) || same[0] || hits.find((h) => h.media_type === s.media) || hits[0];
+    if (!hit) return [];
+    const get = (m, id) => quiet(recsOf(m, id), []);
+    const near = [...await get(hit.media_type, hit.id), ...(await quiet(tmdb.similar(hit.media_type, hit.id), {})).results || []];
+    return near.filter((c) => c.id !== hit.id).map((c, i) => ({ ...c, media: hit.media_type, lead: `Like ${hit.title || hit.name}`, base: 1.4 - i / near.length }));
+  });
+  return about(lists.flat(), s.words);
+}
+const fromTitles = async (s) => (await mapLimit(s.titles, FANOUT, async (t, i) => {
+  const hit = (await quiet(tmdb.searchTitle(t, s.media || 'multi'), [])).find((h) => s.media || ['movie', 'tv'].includes(h.media_type));
+  return hit ? { ...hit, media: s.media || hit.media_type, lead: 'Could be the one you mean', base: 10 - (i || 0), guess: true } : null;
+})).filter(Boolean);
+const fromSeeds = async (s, me) => (await mapLimit(me.seeds.filter((x) => (!s.media || x.media === s.media) && !unsure(s, x.media)).slice(0, 8), FANOUT, async (x) =>
+  (await quiet(recsOf(x.media, x.id), [])).map((c, i, l) => ({ ...c, media: x.media, lead: x.via ? '' : `Because you watched ${x.title}`, base: 1.2 - 0.6 * i / l.length })))).flat();
+
+// The library by itself: names and genres as Plex has them.
+function fromLibrary(s, me) {
+  const out = [];
+  for (const [k, e] of Object.entries(me.map || {})) {
+    const m = /^(movie|tv):(\d+)$/.exec(k);
+    if (!m || (s.media && m[1] !== s.media) || !me.visible(e) || me.no.has(k)) continue;
+    const have = (e.genres || []).map((g) => g.toLowerCase()), is = (g) => GENRES[g][2].some((n) => have.includes(n));
+    if (!s.genres.every(is) || s.without.some(is)) continue;
+    const y = Number(e.year) || 0;
+    if ((s.from && y < s.from) || (s.to && y > s.to)) continue;
+    const c = { media: m[1], id: Number(m[2]), title: e.title, release_date: e.year || '' };
+    if (me.seenIt(c, e) !== (s.seen === 'yes')) continue;
+    out.push({ ...c, rank: s.sort === 'new' ? y : (e.score || 5) / 10 * (s.sort === 'best' ? 1 : 0.4 + me.taste.fitNames(e.genres)) });
+  }
+  return out.sort((a, b) => b.rank - a.rank);
+}
+
+// ---------------------------------------------------------------------------
+// The search
+// ---------------------------------------------------------------------------
+// "Christmas train" is no subject TMDB knows; "christmas" and "train" are. "Time
+// travel" is one, and stays whole.
+async function subjects(words) {
+  const l = await mapLimit(words, 3, async (w) => (!w.includes(' ') || (await quiet(firstOf('keyword', w), null))?.name?.toLowerCase() === w.toLowerCase() ? [w] : w.split(' ').filter((x) => x.length > 2)));
+  return list(l.flat(), 4, 40);
+}
+export async function find(userId, spec, { limit = 24, why } = {}) {
+  const s = clean(spec), me = await personOf(userId);
+  s.words = await subjects(s.words);
+  const named = s.people.length || s.like.length || s.titles.length;
+  const special = s.people.length ? fromPeople(s) : s.like.length ? fromLike(s) : [];
+  // Words ("time travel"), a language and people are not things Plex can be asked for.
+  const shelf = !named && s.library !== false && !s.words.length && !s.lang ? fromLibrary(s, me) : [];
+  const [a, b, c, d] = await Promise.all([special, fromTitles(s), named || s.library === true && !s.words.length && !s.lang ? [] : fromTmdb(s, s.library === true ? 5 : 2),
+    named || s.words.length || s.library === true ? [] : fromSeeds(s, me)]);
+  const pool = new Map(), add = (x, base) => { const k = `${x.media}:${x.id}`, had = pool.get(k); if (!had) pool.set(k, { ...x, base: x.base ?? base }); else { had.base = Math.max(had.base, x.base ?? base) + 0.5; had.lead ||= x.lead; } };
+  for (const x of [...b, ...a, ...d]) add(x);
+  for (const x of c) add(x, 0.8);
+
+  // Cartoons, children's titles and the like, unless asked for or usually watched.
+  const asked = new Set(s.genres.flatMap((g) => GENRES[g].slice(0, 2)));
+  const odd = (x) => !named && me.seeds.length && !me.taste.allows({ genre_ids: (x.genre_ids || []).filter((g) => !asked.has(g)) });
+  const hidden = new Set();
+  const ok = (x) => {
+    const entry = me.entryOf(x);
+    if (me.no.has(`${x.media}:${x.id}`) || !x.poster_path) return false;
+    if (x.guess) { x.entry = entry; return true; }          // a title they try to remember: seen or not
+    if (s.media && x.media !== s.media) return false;
+    if (!hasAll(x, s.genres) || hasAny(x, s.without) || odd(x)) return false;
+    const y = yearOf(x);
+    if ((s.from && y < s.from) || (s.to && y > s.to) || !y || (x.release_date || x.first_air_date) > today()) return false;
+    if (s.lang && x.original_language !== s.lang) return false;
+    if (s.library === true ? !entry : s.library === false && me.owned(x)) return false;
+    if ((x.vote_count || 0) < 20 || (x.vote_average || 0) < (named || s.library ? 5 : 6)) return false;
+    const saw = me.seenIt(x, entry);
+    // All they described: that is the title they mean, also when they saw it.
+    if (x.all && saw) x.saw = true;
+    else if (saw !== (s.seen === 'yes')) { if (!s.seen) hidden.add(`${x.media}:${x.id}`); return false; }
+    x.entry = entry;
+    return true;
+  };
+  const score = (x) => (x.guess ? 100 + x.base : x.hits ? 50 + x.hits + quality(x) : s.sort === 'best' ? quality(x) : s.sort === 'new' ? Date.parse(x.release_date || x.first_air_date) / 1e13
+    : x.base * (0.3 + quality(x)) * (0.5 + me.taste.fit(x)) * (x.entry ? 1.3 : 1));
+  const turns = !s.media && !named && s.sort !== 'new' ? mixed : (l) => l;
+  const ranked = turns([...pool.values()].filter(ok).sort((x, y) => score(y) - score(x))).slice(0, LOOK);
+  // The best of the shelf, then everything in one order.
+  const have = new Set(ranked.map((x) => `${x.media}:${x.id}`));
+  const full = await mapLimit([...ranked, ...turns(shelf.filter((x) => !have.has(`${x.media}:${x.id}`))).slice(0, LOOK).map((x) => ({ ...x, base: 1, shelf: true }))], FANOUT, async (x) => {
+    const more = await quiet(look(x.media, x.id), null);
+    return more ? { ...x, ...more } : x.shelf ? null : x;
+  });
+  const fits = turns(full.filter((x) => {
+    if (!x || (x.shelf && !ok(x))) return false;
+    if (x.guess) return true;
+    if (s.maxMin && (!x.minutes || x.minutes > s.maxMin)) return false;
+    return !(s.minMin && x.minutes < s.minMin);
+  }).sort((x, y) => score(y) - score(x)));
+  return { items: fits.slice(0, limit).map((x) => shape(x, why ? why(x) : x.lead)), marksFailed: me.marksFailed, history: me.seeds.length > 0, hiddenSeen: hidden.size,
+    unmatched: (s.people.length || s.like.length) && s.words.length && !fits.some((x) => x.hits) ? s.words : undefined };
+}
+
+// Every word of the reason is a fact NickSeer checked, not something an AI wrote.
+function shape(x, lead) {
+  const names = (x.genre_ids || []).map((g) => nameOf(g, x.media)).filter(Boolean).slice(0, 2).map((g, i) => (i ? g : upper(g))).join(', ');
+  return {
+    id: x.id, media: x.media, title: x.title || x.name, year: String(yearOf(x) || ''), overview: x.overview,
+    poster: tmdb.img(x.poster_path), backdrop: tmdb.img(x.backdrop_path, 'w1280'), rating: x.vote_average, inLibrary: !!x.entry,
+    // "In library" is a mark on the poster itself.
+    why: [lead || names, x.minutes ? clock(x.minutes) + (x.media === 'tv' ? ' an episode' : '') : '', x.saw && 'You have seen it'].filter(Boolean).join(' · ')
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Quick picks
+// ---------------------------------------------------------------------------
+export const PICKS = ['short', 'different', 'library', 'surprise'];
+const shuffled = (l) => l.map((x) => [Math.random(), x]).sort((a, b) => a[0] - b[0]).map((x) => x[1]);
+// Never offered as "something different" to someone who does not watch them.
+const NOT_NEW = ['kids', 'family', 'reality', 'music', 'animation', 'documentary'];
+
+export async function pick(userId, kind) {
+  if (kind === 'short') return find(userId, { maxMin: 120 });
+  if (kind === 'library') return find(userId, { library: true, sort: 'best' });
+  const me = await personOf(userId);
+  if (kind === 'surprise') {
+    const { items, ...rest } = await find(userId, {}, { limit: 60 });
+    return { ...rest, items: mixed(shuffled(items.filter((x) => x.rating >= 6.8))).slice(0, 6) };
+  }
+  // Something different: the kinds of film and series this person watches least.
+  const total = me.seeds.reduce((n, x) => n + x.weight, 0) || 1;
+  const share = (g) => { const [m, t] = GENRES[g]; return Math.max(me.affinity.get(m) || 0, me.affinity.get(t) || 0) / total; };
+  const all = NAMES.filter((g) => !NOT_NEW.includes(g)).sort((a, b) => share(a) - share(b));
+  const seldom = all.filter((g) => share(g) <= 0.08);
+  const rare = shuffled(seldom.length >= 3 ? seldom : all.slice(0, 3)).slice(0, 4), usual = all.slice(-2);
+  const lists = await Promise.all(rare.map((g) => find(userId, { genres: [g], without: usual, sort: 'best' }, { limit: 10, why: () => (me.seeds.length ? `${upper(g)}, which you rarely watch` : upper(g)) })));
+  const items = [], used = new Set();
+  for (let i = 0; i < 10; i++) for (const l of lists) { const x = l.items[i]; if (x && !used.has(x.media + x.id)) { used.add(x.media + x.id); items.push(x); } }
+  return { items: mixed(items).slice(0, 24), marksFailed: me.marksFailed, history: me.seeds.length > 0 };
+}
+
+export default { find, pick, mixed, clean, describe, isEmpty, PICKS };

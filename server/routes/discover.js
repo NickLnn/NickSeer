@@ -13,7 +13,9 @@ import streamcharts from '../services/streamcharts.js';
 import tautulli from '../services/tautulli.js';
 import engine from '../recommend/engine.js';
 import store from '../services/tastestore.js';
-import { aiRerank } from '../recommend/ai.js';
+import finder from '../recommend/finder.js';
+import { understand, tidy } from '../recommend/ask.js';
+import { aiRerank, outside } from '../recommend/ai.js';
 import { load, update } from '../config.js';
 import { cached, TTL_DAY, TTL_HOUR } from '../lib/cache.js';
 import { twoPhase } from '../lib/twophase.js';
@@ -257,7 +259,7 @@ router.get('/ai-suggest', async (req, res) => {
   try {
     const activeUser = viewAs(req) || req.query.userId || 'all';
     if (!req.isWarm) noteAiUse(activeUser);
-    const key = `ai-suggest:v6:${activeUser}:${cfg.ai?.provider || 'none'}:${T.minRating}:${T.minVotes}:${T.maxCandidates}:${T.historyDays}:${T.englishOnly ? 'en' : 'multi'}`;
+    const key = `ai-suggest:v7:${activeUser}:${cfg.ai?.provider || 'none'}:${T.minRating}:${T.minVotes}:${T.maxCandidates}:${T.historyDays}:${T.englishOnly ? 'en' : 'multi'}`;
     // Two-phase: the rule-based list is returned as soon as the TMDB fan-out is
     // done; the LLM rerank runs in the background and the client polls for it.
     // See lib/twophase.js for why (the request used to block on the model).
@@ -282,7 +284,7 @@ router.get('/ai-suggest', async (req, res) => {
       ]);
       const pool = new Map();
       for (const { s, lists } of feeds) { for (const list of lists) { for (const c of list) { const id = `${s.media}:${c.id}`; if (owned.has(s.media + ':' + String(c.id)) || seen.has({ ...c, media: s.media })) continue; if ((c.vote_average || 0) < T.minRating) continue; if ((c.vote_count || 0) < T.minVotes) continue; if (c.original_language && !allowedLangs.has(c.original_language)) continue; if (!c.poster_path) continue; if (!pool.has(id)) pool.set(id, { ...c, media: s.media }); } } }
-      const candidates = [...pool.values()].sort((a, b) => (b.vote_average || 0) - (a.vote_average || 0)).slice(0, T.maxCandidates);
+      const candidates = finder.mixed([...pool.values()].sort((a, b) => (b.vote_average || 0) - (a.vote_average || 0))).slice(0, T.maxCandidates);
       const value = shape(candidates, seeds, 'rules');
       return (aiOn && candidates.length) ? { value, ctx: { candidates, seeds } } : { done: true, value };
     };
@@ -292,7 +294,7 @@ router.get('/ai-suggest', async (req, res) => {
     const refine = async ({ candidates, seeds }) => {
       const ranked = await aiRerank(candidates.map((c) => ({ ...c })), seeds);
       const ok = ranked.some((c) => c._why);
-      return { ok, value: shape(ranked, seeds, ok ? 'ai' : 'rules') };
+      return { ok, value: shape([...finder.mixed(ranked.filter((c) => c._why)), ...finder.mixed(ranked.filter((c) => !c._why))], seeds, ok ? 'ai' : 'rules') };
     };
     // wait=1 is for the boot pre-warm only, so it can warm users one at a time
     // instead of queueing every user's rerank against the model at once.
@@ -300,8 +302,30 @@ router.get('/ai-suggest', async (req, res) => {
     const { value, pending } = await twoPhase({ key, ttl: TTL_DAY, quick, refine, force: isForce(req), wait });
     const who = activeUser !== 'all' ? activeUser : '';
     const no = new Set([...store.notInterested(who), ...store.seenElsewhere(who)]);
-    res.json({ ...value, items: (value.items || []).filter((c) => !no.has(`${c.media}:${c.id}`)), pending, aiConfigured: aiOn, tuning: T });
+    res.json({ ...value, items: (value.items || []).filter((c) => !no.has(`${c.media}:${c.id}`)), pending, aiConfigured: aiOn, aiName: aiOn ? outside(cfg.ai) : '', tuning: T });
   } catch (e) { res.status(200).json({ error: e.message, items: [], aiConfigured: aiOn }); }
+});
+
+// Quick picks (no AI) and "ask in your own words". Same person rule as Home.
+const finderBusy = (req) => !allow(`finder:${req.user?.username || req.user?.plexId || req.ip || 'anon'}`, 20, 60000);
+const SLOW_DOWN = { error: 'A lot of questions at once. Try again in a minute.', items: [] };
+router.get('/pick', async (req, res) => {
+  if (!finder.PICKS.includes(req.query.kind)) return res.status(400).json({ error: 'unknown pick', items: [] });
+  if (finderBusy(req)) return res.status(200).json(SLOW_DOWN);
+  try { res.json(ratings.attach(await finder.pick(viewAs(req) || req.query.userId || '', req.query.kind))); }
+  catch (e) { console.warn('[pick]', e.message); res.status(200).json({ error: 'Could not search just now.', items: [] }); }
+});
+// { q } a question, or { spec } the filters of the last answer with one taken off.
+router.post('/ask', async (req, res) => {
+  if (finderBusy(req)) return res.status(200).json(SLOW_DOWN);
+  const q = tidy(req.body?.q);
+  if (!q && !req.body?.spec) return res.status(400).json({ error: 'Write what you feel like watching.', items: [] });
+  try {
+    const got = q ? await understand(q) : { spec: finder.clean(req.body.spec), ask: '', by: 'filters' };
+    const nothing = finder.isEmpty(got.spec);
+    const found = nothing ? { items: [] } : await finder.find(viewAs(req) || req.query.userId || '', got.spec);
+    res.json(ratings.attach({ ...found, ...got, filters: finder.describe(got.spec), understood: !nothing }));
+  } catch (e) { console.warn('[ask]', e.message); res.status(200).json({ error: 'Could not search just now.', items: [] }); }
 });
 
 router.get('/live/now', async (req, res) => { const c = load(); if (!c.services.tautulli?.url || !c.services.tautulli?.apikey) return res.status(200).json({ error: 'Tautulli not configured', sessions: [] }); try { const data = await tautulli.activity(); await mapLimit(data.sessions, FANOUT, async (s) => { const m = await posterFor(s.grandparent || s.title, s.year, s.type === 'episode' ? 'tv' : (s.type || 'multi')); s.poster = m?.poster || null; s.tmdbId = m?.id || null; s.media = m?.media || (s.type === 'episode' ? 'tv' : 'movie'); s.backdrop = m?.backdrop || null; }); res.json(data); } catch (e) { res.status(200).json({ error: e.message, sessions: [] }); } });

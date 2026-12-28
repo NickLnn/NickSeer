@@ -88,8 +88,8 @@ function resolveIp(req) {
 const CSP = [
   "default-src 'self'",
   "script-src 'self' 'unsafe-inline'",
-  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
-  "font-src 'self' data: https://fonts.gstatic.com",
+  "style-src 'self' 'unsafe-inline'",
+  "font-src 'self' data:",
   "img-src 'self' data: blob: https://image.tmdb.org https://plex.tv https://*.plex.direct https://*.plex.tv https://m.media-amazon.com",
   "connect-src 'self' https://plex.tv https://*.plex.direct https://*.plex.tv",
   "frame-src https://www.youtube.com https://www.youtube-nocookie.com",

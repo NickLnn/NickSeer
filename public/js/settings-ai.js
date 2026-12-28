@@ -12,7 +12,7 @@ async function runTest(resultEl) {
   resultEl.textContent = 'Testing…'; resultEl.className = 'test-result';
   const ai = collectAi();
   if (!ai) { resultEl.textContent = 'Try again in a moment'; resultEl.className = 'test-result bad'; return; }
-  if (ai.provider === 'none') { resultEl.textContent = 'Choose OpenAI or your own server first'; resultEl.className = 'test-result bad'; return; }
+  if (ai.provider === 'none') { resultEl.textContent = 'Choose an AI first'; resultEl.className = 'test-result bad'; return; }
   try {
     await fetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json', ...authHeaders() }, body: JSON.stringify({ ai }) });
     const r = await fetch('/api/health-detail/ai', { headers: authHeaders() }).then((x) => x.json());

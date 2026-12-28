@@ -1296,6 +1296,188 @@ await test('malformed tokens are rejected without throwing', () => {
   } finally { slow = 0; globalThis.fetch = realFetch; cache.clear(); cfg.save(before); }
 }
 
+// --- quick picks, asking in your own words, choosing the AI ---------------------
+{
+  const cfg = await import('../server/config.js');
+  const cache = await import('../server/lib/cache.js');
+  const A = await import('../server/recommend/ask.js');
+  const F = await import('../server/recommend/finder.js');
+  const AI = await import('../server/recommend/ai.js');
+  const engine = (await import('../server/recommend/engine.js')).default;
+  const tmdb = (await import('../server/services/tmdb.js')).default;
+  const store = (await import('../server/services/tastestore.js')).default;
+  const before = structuredClone(cfg.load()), realFetch = globalThis.fetch;
+  const keys = { openaiApiKey: 'k-openai', claudeApiKey: 'k-claude', geminiApiKey: 'k-gemini', openrouterApiKey: 'k-router', localApiKey: 'k-local' };
+  const useAi = (o) => { cache.clear(); cfg.update({ ai: { ...cfg.load().ai, ...keys, ollamaUrl: 'http://ai.test:1234/v1', ...o } }); };
+  let sent = [], reply = '{}', status = 200;
+  globalThis.fetch = async (u, o = {}) => {
+    sent.push({ url: String(u), headers: o.headers || {}, body: JSON.parse(o.body || '{}') });
+    const text = typeof reply === 'function' ? reply() : reply;
+    return new Response(JSON.stringify(String(u).includes('anthropic') ? { stop_reason: 'end_turn', content: [{ type: 'thinking', thinking: '' }, { type: 'text', text }] } : { choices: [{ message: { content: text } }] }), { status });
+  };
+  try {
+    await test('ai: each provider is asked at its own address, with its own key only', async () => {
+      const where = { openai: 'https://api.openai.com/', claude: 'https://api.anthropic.com/v1/messages', gemini: 'https://generativelanguage.googleapis.com/', openrouter: 'https://openrouter.ai/api/v1/', ollama: 'http://ai.test:1234/' };
+      const own = { openai: 'k-openai', claude: 'k-claude', gemini: 'k-gemini', openrouter: 'k-router', ollama: 'k-local' };
+      for (const p of Object.keys(where)) {
+        useAi({ provider: p, openaiModel: 'gpt-6-luna' }); sent = []; reply = 'ok';
+        assert.equal(await AI.chat([{ role: 'system', content: 's' }, { role: 'user', content: 'u' }], 'p', {}), 'ok', p);
+        assert.equal(sent.length, 1); assert.ok(sent[0].url.startsWith(where[p]), sent[0].url);
+        const all = JSON.stringify(sent);
+        for (const [q, k] of Object.entries(own)) assert.equal(all.includes(k), q === p, p + ' / ' + k);
+      }
+    });
+    await test('ai: Claude and new OpenAI models get no setting they refuse', async () => {
+      useAi({ provider: 'claude', claudeModel: '' }); sent = []; await AI.chat([{ role: 'system', content: 's' }, { role: 'user', content: 'u' }], '', { maxTokens: 700 });
+      const b = sent[0].body; assert.equal(b.model, 'claude-haiku-5-5'); assert.ok(!('temperature' in b)); assert.equal(b.system, 's'); assert.equal(b.messages.length, 1); assert.ok(b.max_tokens >= 4000);
+      useAi({ provider: 'openai' }); sent = []; await AI.chat([{ role: 'user', content: 'u' }], '', {});
+      assert.ok(!('temperature' in sent[0].body) && !('max_tokens' in sent[0].body));
+    });
+    await test('ai: a refused key is said plainly, without repeating it', async () => {
+      useAi({ provider: 'openrouter' }); status = 401; reply = 'bad key k-router';
+      const r = await AI.ping(1000); status = 200;
+      assert.equal(r.ok, false); assert.match(r.error, /did not accept the key/); assert.ok(!r.error.includes('k-router'));
+    });
+    await test('ai: every key is masked before it reaches the browser', () => {
+      useAi({ provider: 'claude' }); const out = JSON.stringify(cfg.redacted());
+      for (const k of Object.values(keys)) assert.ok(!out.includes(k), k);
+    });
+    await test('ask: only known filters with sane values go on', () => {
+      const s = F.clean({ media: 'x', genres: ['Comedy', 'DROP TABLE'], maxMin: 99999, from: '1990', lang: 'xx1', library: 'yes', people: [' A  B ', {}], evil: 1 });
+      assert.equal(s.media, ''); assert.deepEqual(s.genres, ['comedy']); assert.equal(s.maxMin, null); assert.equal(s.from, 1990); assert.equal(s.lang, ''); assert.equal(s.library, null); assert.ok(!('evil' in s));
+      assert.ok(F.isEmpty(F.clean(null))); assert.equal(F.clean({ maxMin: 120 }).media, '', 'a length alone is about both');
+    });
+    await test('ask: plain English is understood without any AI', async () => {
+      useAi({ provider: 'none' }); sent = [];
+      const r = await A.understand('a funny movie under two hours that I already have');
+      assert.deepEqual(F.describe(r.spec).map((x) => x.label), ['Movies', 'Comedy', 'Up to 2 h', 'In your library']); assert.equal(sent.length, 0);
+      const p = A.plain("a series like Severance that I haven't seen"); assert.deepEqual([p.media, p.like, p.library], ['tv', ['Severance'], null]);
+      assert.deepEqual([A.plain('horror from the 90s').from, A.plain('horror from the 90s').to], [1990, 1999]);
+      assert.deepEqual(A.plain('sci-fi, no horror').without, ['horror']);
+    });
+    await test('ask: the AI gets the question and nothing about the person', async () => {
+      useAi({ provider: 'claude' }); sent = []; reply = '{"titles":["Inception"]}';
+      const r = await A.understand('that film where thieves enter dreams');
+      assert.equal(r.by, 'ai'); assert.deepEqual(r.spec.titles, ['Inception']); assert.equal(sent.length, 1);
+      assert.ok(sent[0].body.messages[0].content.startsWith('Request: that film where thieves enter dreams'));
+      assert.ok(!/histor(y|ies) of|watched:|user/i.test(sent[0].body.messages[0].content));
+      await A.understand('that film where thieves enter dreams'); assert.equal(sent.length, 1, 'the same question is not paid for twice');
+    });
+    await test('ask: names and limits a small model made up are dropped', async () => {
+      useAi({ provider: 'ollama' }); reply = '{"media":"tv","genres":["comedy"],"people":["Ben Stiller"],"lang":"el","from":2010,"to":2023,"library":false,"sort":"best"}';
+      const { spec } = await A.understand('something silly for a rainy sunday');
+      assert.deepEqual(F.describe(spec).map((x) => x.label), ['Comedy']);
+    });
+    await test('ask: an AI that is down or talks nonsense falls back to plain words', async () => {
+      useAi({ provider: 'ollama' }); reply = 'I would love to help!';
+      const a = await A.understand('a really silly comedy movie for grandma'); assert.equal(a.failed, true); assert.deepEqual(a.spec.genres, ['comedy']);
+      reply = () => { throw new Error('down'); }; assert.equal((await A.understand('some gloomy crime thing, whatever')).failed, true);
+    });
+
+    await test('ai: your own server gets a short list, one request at a time, questions first', async () => {
+      useAi({ provider: 'ollama' }); sent = [];
+      const films = Array.from({ length: 35 }, (_, i) => ({ id: i, title: 'Film ' + i, overview: 'A long story. '.repeat(20), genre_ids: [18] }));
+      let now = 0, most = 0; const order = [], mock = globalThis.fetch;
+      globalThis.fetch = async (u, o) => { most = Math.max(most, ++now); order.push(JSON.parse(o.body).max_tokens); await new Promise((r) => setTimeout(r, 20)); now--; return mock(u, o); };
+      reply = '{"picks":[{"i":3,"why":"Quiet family drama"},{"i":5,"why":"Slow bu';
+      try {
+        const [a] = await Promise.all([AI.aiRerank(films, [{ title: 'Dark' }]), AI.aiRerank(films, [{ title: 'Fargo' }]), A.understand('something moody for tonight, surprise please')]);
+        assert.equal(most, 1); assert.deepEqual(order, [260, 200, 260]);
+        assert.equal(a[0].id, 3, 'a cut-off answer still counts'); assert.equal(a.length, 35, 'no title is lost');
+        const [x, y] = sent.filter((s) => s.body.max_tokens === 260).map((s) => s.body.messages);
+        assert.equal(x[0].content, y[0].content, 'the fixed part is the same for everyone'); assert.ok(x[1].content.length < 900); assert.ok(!x[1].content.includes('long story'));
+        useAi({ provider: 'claude' }); sent = []; await AI.aiRerank(films, []); assert.ok(sent[0].body.messages[0].content.includes('34. Film 34'), 'an online AI still gets all of it');
+      } finally { globalThis.fetch = mock; reply = '{}'; }
+    });
+
+    // The search itself, on a small made-up world.
+    const film = (id, o = {}) => ({ id, title: 'F' + id, release_date: '2015-01-01', poster_path: '/p.jpg', genre_ids: [35], vote_average: 7.5, vote_count: 5000, original_language: 'en', overview: '', ...o });
+    const world = [film(1), film(2), film(3, { runtime: 150 }), film(4), film(5), film(6, { genre_ids: [35, 27] })];
+    const saved = { tasteOf: engine.tasteOf, no: store.notInterested, saw: store.seenElsewhere }, savedT = {};
+    for (const k of ['discover', 'brief', 'recommendations', 'similar', 'search', 'searchTitle', 'person']) savedT[k] = tmdb[k];
+    const asked = [];
+    engine.tasteOf = async (u) => { asked.push(u); return { items: [], titles: [], seeds: [], wishes: [], seen: { has: (c) => u === 'ann' && c.id === 2 }, map: { 'movie:4': { ratingKey: '40', title: 'F4', year: 2015, genres: ['Comedy'], score: 8 }, 'movie:5': { ratingKey: '50', title: 'F5', year: 2015, genres: ['Comedy'], score: 9 } }, marks: { visible: new Set(['40']) }, marksFailed: false }; };
+    store.notInterested = (u) => new Set(u === 'ann' ? ['movie:1'] : []); store.seenElsewhere = () => new Set();
+    tmdb.discover = async (m) => ({ results: m === 'movie' ? world : [] }); tmdb.brief = async (m, id) => ({ ...world.find((x) => x.id === Number(id)), genres: world.find((x) => x.id === Number(id)).genre_ids.map((g) => ({ id: g })), runtime: world.find((x) => x.id === Number(id)).runtime || 100 });
+    tmdb.recommendations = tmdb.similar = async () => ({ results: [] }); tmdb.search = async () => ({ results: [] }); tmdb.searchTitle = async (t) => [film(77, { title: t, media_type: 'movie' })];
+    tmdb.brief = ((b) => async (m, id) => (Number(id) === 77 ? { ...film(77, { title: 'Guess' }), runtime: 100 } : b(m, id)))(tmdb.brief);
+    try {
+      const ids = (r) => r.items.map((x) => x.id).sort();
+      await test('find: too long, seen, not interested and unwanted kinds stay out', async () => {
+        cache.clear(); const s = { media: 'movie', genres: ['comedy'], without: ['horror'], maxMin: 120 };
+        const r = await F.find('ann', s); assert.deepEqual(ids(r), [4, 5]); assert.equal(r.hiddenSeen, 1);
+        assert.deepEqual(ids(await F.find('ben', s)), [1, 2, 4, 5], 'another person has their own history');
+        assert.deepEqual(asked, ['ann', 'ben']);
+      });
+      await test('find: "in my library" means a title this person can open', async () => {
+        const r = await F.find('ann', { media: 'movie', genres: ['comedy'], library: true });
+        assert.deepEqual(ids(r), [4]); assert.equal(r.items[0].inLibrary, true); assert.match(r.items[0].why, /^Comedy · 1 h 40 min$/);
+      });
+      await test('find: a guess at a forgotten title comes first', async () => {
+        const r = await F.find('ann', { titles: ['Guess'] }); assert.equal(r.items[0].id, 77); assert.match(r.items[0].why, /Could be the one you mean/);
+      });
+      await test('find: a length alone, or "a movie or a series", brings both by turns', async () => {
+        const show = (id) => ({ id, name: 'S' + id, first_air_date: '2016-01-01', poster_path: '/p.jpg', genre_ids: [35], vote_average: 8.5, vote_count: 5000, original_language: 'en', overview: '' });
+        const was = [tmdb.discover, tmdb.brief]; cache.clear(); let tvAsked = null;
+        tmdb.discover = async (m, p) => { if (m === 'tv') tvAsked = p; return { results: m === 'tv' ? [show(101), show(102), show(103)] : world }; };
+        tmdb.brief = async (m, id) => (m === 'tv' ? { ...show(Number(id)), genres: [{ id: 35 }], episode_run_time: [], last_episode_to_air: { runtime: Number(id) === 103 ? 130 : 50 } } : was[1](m, id));
+        try {
+          for (const r of [await F.find('ann', { maxMin: 120 }), await F.pick('ann', 'short')]) {
+            assert.deepEqual(r.items.slice(0, 4).map((x) => x.media).sort(), ['movie', 'movie', 'tv', 'tv']);
+            assert.notEqual(r.items[0].media, r.items[1].media);
+            assert.ok(!r.items.some((x) => x.id === 103), 'a two hour episode is too long');
+            assert.equal(r.items.find((x) => x.media === 'tv').why, 'Comedy · 50 min an episode');
+          }
+          assert.ok(!('with_runtime.lte' in tvAsked));
+          assert.ok((await F.find('ann', { media: 'movie', maxMin: 120 })).items.every((x) => x.media === 'movie'), 'asked for a movie: only movies');
+          assert.equal(A.plain('a movie or a series under two hours').media, ''); assert.equal(A.plain('a movie under two hours').media, 'movie');
+          useAi({ provider: 'ollama' }); reply = '{"media":"movie","maxMin":120}';
+          assert.equal((await A.understand('any film or series for a rainy night, under two hours')).spec.media, '');
+        } finally { [tmdb.discover, tmdb.brief] = was; cache.clear(); }
+      });
+      await test('find: an actor and subjects: what has them all comes first, even when seen', async () => {
+        const was = { ...tmdb }, set = (o) => { for (const k of Object.keys(o)) tmdb[k] = o[k]; }; cache.clear();
+        const credit = (id, o) => film(id, { media_type: 'movie', character: 'Him', ...o }), info = { 2: 'A boy boards a magic train.', 4: 'Two rivals meet at Christmas.', 5: 'Training camp.' };
+        set({ search: async (t, kind) => ({ results: kind === 'person' ? [{ id: 31, name: 'Tom Hanks' }] : kind === 'keyword' ? [{ id: t === 'christmas' ? 900 : 901, name: t.includes(' ') ? 'other' : t }] : [] }),
+          person: async () => ({ combined_credits: { cast: [1, 2, 4, 5, 6].map((id) => credit(id, { overview: info[id] || '' })), crew: [] } }),
+          discover: async (m, p) => ({ results: p.with_people && p.with_keywords === 900 ? [film(2)] : [] }) });
+        try {
+          const r = await F.find('ann', { media: 'movie', people: ['tom hanks'], words: ['christmas', 'train'] });
+          assert.equal(r.items[0].id, 2); assert.match(r.items[0].why, /^With Tom Hanks, christmas and train · 1 h 40 min · You have seen it$/);
+          assert.equal(r.items[1].id, 4); assert.match(r.items[1].why, /^With Tom Hanks, christmas ·/); assert.equal(r.unmatched, undefined);
+          assert.equal(r.items.find((x) => x.id === 5).why, 'With Tom Hanks · 1 h 40 min', '"training" is not a train');
+          assert.ok(!r.items.some((x) => x.id === 1), 'not interested still stays out');
+          assert.deepEqual((await F.find('ann', { people: ['tom hanks'], words: ['volcano'] })).unmatched, ['volcano']);
+          useAi({ provider: 'ollama' }); reply = '{"people":["Tom Hanks"],"words":["christmas"],"ask":"From the 90s?"}';
+          assert.equal((await A.understand('that jolly tom hanks christmas thing')).ask, '');
+          reply = '{"people":["Tom Hanks"]}';
+          assert.deepEqual((await A.understand('a movie with Tom Hanks on a ship, not too long please')).spec.words, ['ship'], 'a subject the model left out');
+          assert.deepEqual((await A.understand('good movies with Tom Hanks for tonight')).spec.words, []);
+          assert.equal((await F.find('ann', { people: ['tom hanks'], words: ['christmas train'] })).items[0].id, 2, 'two subjects written as one');
+        } finally { set(was); cache.clear(); }
+      });
+      await test('quick picks work with no AI at all', async () => {
+        useAi({ provider: 'none' }); sent = [];
+        for (const k of F.PICKS) assert.ok(Array.isArray((await F.pick('ann', k)).items), k);
+        assert.deepEqual(ids(await F.pick('ann', 'short')), [4, 5, 6]); assert.equal(sent.length, 0);
+      });
+    } finally { engine.tasteOf = saved.tasteOf; store.notInterested = saved.no; store.seenElsewhere = saved.saw; Object.assign(tmdb, savedT); }
+  } finally { globalThis.fetch = realFetch; cfg.save(before); cache.clear(); }
+}
+
+// --- fonts come from NickSeer itself ------------------------------------------
+
+await test('the page asks no other server for its fonts, and every font file is here', async () => {
+  const fsx = await import('node:fs');
+  const at = (f) => new URL('../public' + f, import.meta.url);
+  assert.ok(!/fonts\.(googleapis|gstatic)\.com/.test(fsx.readFileSync(at('/index.html'), 'utf8')));
+  const css = fsx.readFileSync(at('/css/fonts.css'), 'utf8');
+  assert.ok(!/https?:/.test(css));
+  const files = [...css.matchAll(/url\(([^)?]+)/g)].map((m) => m[1]);
+  assert.equal(files.length, 12);
+  for (const f of files) assert.equal(fsx.readFileSync(at(f)).subarray(0, 4).toString(), 'wOF2', f);
+});
+
 // --- report -----------------------------------------------------------------
 
 console.log('\n' + results.join('\n'));

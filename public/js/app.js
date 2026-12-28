@@ -709,6 +709,18 @@ function setupNavigation() {
   });
   try {
     if (matchMedia('(max-width: 768px)').matches) document.getElementById('search')?.setAttribute('placeholder', 'Search titles, actors…');
+    else {
+      // The box takes the room the menu leaves: show the longest hint that fits.
+      const box = document.getElementById('search'), hints = [box.placeholder, 'Search titles, actors…', 'Titles, actors…'];
+      const ctx = document.createElement('canvas').getContext('2d');
+      const pick = () => {
+        const c = getComputedStyle(box); ctx.font = `${c.fontWeight} ${c.fontSize} ${c.fontFamily}`;
+        const room = box.offsetWidth - parseFloat(c.paddingLeft) - parseFloat(c.paddingRight) - 4;
+        box.placeholder = hints.find((h) => ctx.measureText(h).width <= room) || hints[2];
+      };
+      new ResizeObserver(pick).observe(box);
+      document.fonts?.ready.then(pick);
+    }
   } catch { /* old browser */ }
 
   document.querySelectorAll('.nav-link[data-view], .bottom-nav-item[data-view], .drawer-item[data-view]').forEach((b) => {
@@ -820,7 +832,7 @@ async function showView(view, force = false) {
     // SWR: Don't show skeleton, let it render instantly from cache
   } else {
     if (!['info', 'live', 'status'].includes(view)) {
-      app.innerHTML = skeleton();
+      app.innerHTML = skeleton(view);
     }
   }
 
@@ -1051,7 +1063,7 @@ async function renderCategory(media, force, seq) {
 
     const trlist = trend.movies || [];
     const trItems = trlist.map((c) => normalize(c, 'movie'));
-    if (trItems.slice(0, 7).length) app.appendChild(heroSlideshow(trItems.slice(0, 7)));
+    // Posters first; the banner stays on Home.
     app.appendChild(rowEl('Trending Movies', trItems));
     app.appendChild(rowEl('IMDb Top 250 · Movies', (imdb.items || []).map((c) => ({ ...normalize(c, 'movie'), from: 'imdb' })), false, true));
     focusFirstCard();
@@ -1069,7 +1081,6 @@ async function renderCategory(media, force, seq) {
   app.innerHTML = '';
   const trlist = trend.tv || [];
   const trItems = trlist.map((c) => normalize(c, media));
-  if (trItems.slice(0, 7).length) app.appendChild(heroSlideshow(trItems.slice(0, 7)));
   app.appendChild(rowEl('Trending Series', trItems));
   app.appendChild(rowEl('IMDb Top 250 · Series', (imdb.items || []).map((c) => ({ ...normalize(c, media), from: 'imdb' })), false, true));
   focusFirstCard();
@@ -2617,7 +2628,13 @@ function setAmbient(url) {
   ambient.style.backgroundImage = `url(${tmdbSized(url, 'w300')})`;
   ambient.style.opacity = '1';
 }
-function skeleton() { const cards = Array.from({ length: 7 }).map(() => '<div class="skeleton"></div>').join(''); return `<div style="height:40vh"></div><div class="row-head"><div class="row-title">Loading…</div></div><div class="skeleton-row">${cards}</div><div class="skeleton-row">${cards}</div>`; }
+// Grey shapes where the page will be: a banner only on the pages that have one.
+function skeleton(view) {
+  const cards = '<div class="skeleton"></div>'.repeat(Math.min(14, Math.ceil(innerWidth / 150)));
+  const row = `<div class="row-head"><div class="skeleton-line"></div></div><div class="skeleton-row">${cards}</div>`;
+  const top = ['home', 'streaming', 'new', 'boxoffice', 'coming'].includes(view) ? '<div class="skeleton-hero"></div>' : '<div class="skeleton-top"></div>';
+  return `<div class="ns-loading" role="status" aria-label="Loading">${top}${row.repeat(3)}</div>`;
+}
 function emptyState(title, sub, showSettings) { return el('div', { class: 'empty' }, [el('h3', {}, title), el('p', {}, sub || ''), showSettings ? el('button', { class: 'btn btn-accent', 'data-nav': '', style: 'margin-top:16px', onclick: () => openSettings() }, 'Open Settings') : null]); }
 // Upstream failures used to be indistinguishable from "nothing here": routes
 // answer 200 with { error, rows: [] }, so a TMDB or Plex outage rendered as an

@@ -45,6 +45,11 @@ A modern, self-hosted discovery hub and request manager for **Plex** & **Jellyfi
 - **Selective Library Sync:** Choose exactly which movie and TV libraries to scan for ownership and exclude shared friend libraries.
 - **Universal IMDb & TMDB Badges:** High-contrast yellow `[IMDb]` scores and secondary `[TMDB]` ratings on all posters and detail modals.
 - **IMDb ratings with the poster:** the score is already on the poster when it slides into view, also when you scroll fast. A movie and a series never share each other's score.
+- **AI reasons under the poster:** AI Suggestions shows the title and the full reason below each poster, so the artwork stays clear.
+- **Ask in your own words:** type what you feel like watching on AI Suggestions, such as *"a funny movie under two hours that I already have"* or *"that film where a man lives the same day again and again"*. The answer is posters with a short reason. NickSeer shows the filters it understood, and you can take any of them off. You can mix an actor with subjects, as in *"a movie with Tom Hanks for Christmas and a train"*: what fits all of it comes first, also when you have already seen it.
+- **Quick picks:** *Under two hours*, *Something different*, *Best I already have* and *Surprise me*. They use your own history and library, and work without any AI.
+- **Movies and series together:** AI Suggestions shows both by turns, unless you ask for one of them. Each poster says *In library* when you already have it, or *Requested* when it is on its way.
+- **Posters first on Movies and TV:** both pages open with the posters. While a page loads, you see its shape instead of an empty screen.
 - **Up-to-date IMDb ratings:** scores come from the ratings file IMDb publishes every day, so new releases show theirs too. No key or account is needed. Information courtesy of IMDb (https://www.imdb.com), used with permission, for personal and non-commercial use.
 - **All-time box office rank:** a movie in the worldwide top 20 shows its place, such as #3, beside its revenue. Tap it to open the full top 20 with posters, revenue and what you already have, and request what is missing. The list comes from Box Office Mojo and keeps itself up to date.
 - **A Home page for each person:** suggestions come only from what that person has watched, requested or put on their Plex watchlist, never from anyone else on the server. The latest things they watched count most, and the page changes every day. Works with Tautulli, Plex, or both together.
@@ -53,6 +58,8 @@ A modern, self-hosted discovery hub and request manager for **Plex** & **Jellyfi
 - **Not interested and Seen it:** two buttons on the titles suggested to you, on Home and in AI Suggestions. NickSeer stops suggesting that title to you. *Seen it* is also on the IMDb Top 250 lists, so you can mark what you watched before Plex, and it helps your suggestions. Press again to undo.
 - **Top 10 by streaming service:** the Streaming tab shows Netflix's own weekly Top 10 for your country, and the most popular titles on Disney+, Prime Video, HBO Max and Apple TV+ according to TMDB. A movie or series on one of these lists shows its place on its page; tap it to open the list.
 - **Search titles and people:** the search bar finds movies, TV shows, actors and directors. Matching people appear in their own row above the titles — tap one to open their page and filmography.
+- **Roomier search box:** on a computer it uses the free space next to the menu.
+- **Own fonts:** NickSeer serves its own fonts, so the page opens right away and nothing is asked from Google Fonts.
 
 ### 📱 2. Native Mobile App Experience (PWA) & Cloudflare Ready
 - **Installable PWA (iOS & Android):** Add to Home Screen to run NickSeer as a full-screen native standalone app with zero browser URL bar or browser chrome.
@@ -78,6 +85,9 @@ A modern, self-hosted discovery hub and request manager for **Plex** & **Jellyfi
 - **Contextual Justifications:** Every recommendation includes a concise 4-6 word AI reason (e.g. *"Gritty crime saga with intense drama"*).
 - Supports **Ollama**, **llama.cpp**, **LM Studio**, and **OpenAI (GPT-4o-mini)**.
 - A local AI server that needs a key (llama.cpp `--api-key`) gets its own **Local server key** setting; your OpenAI key is never sent to it.
+- **Choose your AI:** your own server, **Claude**, **OpenAI**, **Gemini** or **OpenRouter**, each with its own key and model. Keys stay on your NickSeer server.
+- **You see what is sent:** a typed question goes to the AI by itself, without your name or history. AI-ranked suggestions send the titles you watched lately, never names. With your own server at home, nothing leaves the house.
+- **Made for small home servers too:** your own AI gets a shorter list and one request at a time, so it can finish without a graphics card.
 
 ### 🎨 4. Authentic Official Brand Vector Assets
 - **Exact Official SVGs:** Directly integrated from official GitHub repositories for **Radarr**, **Sonarr**, **Tautulli**, **Plex**, **SABnzbd**, **Gluetun**, and major streaming platforms (**Netflix**, **Disney+**, **Prime Video**, **Max**, **Apple TV+**, **Paramount+**).

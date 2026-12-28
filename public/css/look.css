@@ -325,3 +325,25 @@ html.ns-look .profile-face { box-shadow: none !important; border: 0 !important; 
 html.ns-look .profile-face:not([style*="url("]) { background: #1a78b2 !important; }
 html.ns-look .profile-name { font-weight: 500; }
 html.ns-look .brand-mark, html.ns-look .brand-mark svg, html.ns-look .login-card .brand-mark svg { box-shadow: none !important; filter: none !important; }
+
+/* ---- Search box: takes the room the menu leaves, up to 380px ----
+   An admin's menu is ~230px longer, so a fixed width would push menu items out
+   of sight on a laptop. Mouse screens only: touch has its own sizes. */
+@media (min-width: 1200px) and (pointer: fine) {
+  html.ns-look .topbar .nav-links { flex: 0 1 auto; }
+  html.ns-look .topbar .topbar-right { flex: 1 0 auto; justify-content: flex-end; margin-left: 0; }
+  html.ns-look .topbar .search-box { flex: 1 1 170px; width: 170px; max-width: 380px; }
+  html.ns-look .topbar .search-box input, html.ns-look .topbar .search-box input:focus { width: 100%; }
+}
+
+/* ---- Loading shapes: same places and sizes as what comes ---- */
+.ns-loading { overflow: hidden; }
+.skeleton-hero { height: clamp(380px, 62vh, 640px); background: linear-gradient(180deg, #16181b, #111316 70%, transparent); }
+.skeleton-top { height: 12px; }
+.skeleton-line { width: 190px; height: 20px; border-radius: 6px; background: #1d2024; }
+.ns-loading .skeleton-row { overflow: hidden; }
+.ns-loading .skeleton { flex: none; }
+@media (max-width: 768px) { .ns-loading .skeleton-row { padding: 6px 16px; } }
+@media (prefers-reduced-motion: reduce) { .skeleton { animation: none !important; } }
+.st p.st-aside { margin: 10px 4px 0; font-size: 13px; line-height: 1.5; color: #9aa0a9; }
+@media (max-width: 768px) { .st .seg[data-seg="ai.provider"] { display: grid; grid-template-columns: 1fr 1fr; } }

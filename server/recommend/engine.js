@@ -534,7 +534,7 @@ export async function recommend(opts = {}) {
 export function forgetRows(userId) {
   const who = String(userId || '');
   delPrefix(`recs:v4:${who ? `u:${who.toLowerCase()}` : 'default'}:`);
-  delPrefix(`ai-suggest:v6:${who || 'all'}:`);
+  delPrefix(`ai-suggest:v7:${who || 'all'}:`);
 }
 
 // Well-known, well-liked films and series of every kind to choose from.

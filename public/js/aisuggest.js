@@ -20,7 +20,31 @@ function injectStyles() {
   .ais-title{font-size:26px;font-weight:800;letter-spacing:-.02em;display:flex;align-items:center;gap:10px;}
   .ais-badge{font-size:11px;font-weight:800;padding:4px 10px;border-radius:999px;background:linear-gradient(135deg,#6d5ef0,#1E88C7);color:#fff;}
   .ais-sub{padding:0 40px 10px;color:#9aa0ad;font-size:13.5px;}
-  .ais-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(168px,1fr));gap:16px;padding:12px 40px 50px;}
+  .ais-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(168px,1fr));gap:24px 16px;padding:12px 40px 50px;}
+  .ais-it{min-width:0;}
+  .ais-it .card{width:100% !important;min-width:0 !important;max-width:none !important;}
+  .ais-it .card-info{display:none;}
+  .ais-text{cursor:pointer;}
+  .ais-t{margin-top:8px;font-size:14px;font-weight:500;line-height:1.35;color:#eceef1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  .ais-w{margin-top:2px;font-size:13px;line-height:1.35;color:#9aa0a9;}
+  .ais-ask{display:flex;gap:8px;margin:12px 40px 0;max-width:720px;}
+  .ais-ask input{flex:1;min-width:0;height:48px;padding:0 16px;border:1px solid #2a2d32;border-radius:8px;background:#1d1f23;color:#f2f3f5;font:inherit;font-size:16px;outline:none;}
+  .ais-ask input::placeholder{color:#868b94;text-overflow:ellipsis;}
+  .ais-ask input:focus-visible{border-color:#71b8ea;}
+  .ais-ask .btn{height:48px;flex:none;}
+  .ais-privacy{margin:6px 40px 0;font-size:12.5px;color:#868b94;}
+  .ais-try{display:flex;gap:8px;padding:12px 40px 14px;overflow-x:auto;scrollbar-width:none;}
+  .ais-try::-webkit-scrollbar{display:none;}
+  .ais-try button,.ais-un button{flex:none;min-height:44px;padding:0 14px;border:1px solid #2a2d32;border-radius:8px;background:none;color:#c6cad1;font:inherit;font-size:14px;cursor:pointer;white-space:nowrap;}
+  .ais-try button:hover,.ais-un button:hover{background:#1d1f23;color:#fff;}
+  .ais-try button[aria-pressed="true"]{background:#24272b;border-color:#4a5058;color:#fff;}
+  .ais-got{border-bottom:1px solid #24272c;margin-bottom:18px;}
+  .ais-un{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:4px 40px 0;color:#9aa0a9;font-size:14px;}
+  .ais-un span[aria-hidden]{margin-left:8px;color:#868b94;}
+  .ais-un .ais-close{margin-left:auto;}
+  .ais-msg{padding:10px 40px 0;color:#c6cad1;font-size:14.5px;line-height:1.5;}
+  .ais-msg button{margin-left:8px;padding:6px 2px;border:0;background:none;color:#71b8ea;font:inherit;cursor:pointer;}
+  .ais-got .ais-grid{padding-bottom:28px;}
   .ais-skel{aspect-ratio:2/3;border-radius:12px;background:linear-gradient(90deg,#16161f 25%,#1e1e2a 50%,#16161f 75%);background-size:200% 100%;animation:shimmer 1.4s infinite;}
   .ais-badge.is-working{animation:aisPulse 1.2s ease-in-out infinite;}
   @keyframes aisPulse{50%{opacity:.55;}}
@@ -30,16 +54,18 @@ function injectStyles() {
   .ais-cta{margin-top:16px;padding:12px 22px;border:0;border-radius:11px;font-weight:800;background:linear-gradient(135deg,#6d5ef0,#1E88C7);color:#fff;cursor:pointer;}
   .ais-badge{white-space:nowrap;}
   /* Phones: the desktop 40px gutters left room for ONE 168px column on a
-     375-428px screen, with the other half of the page empty. Two columns, and
-     the reason chip drops under the rating badge instead of sitting on it. */
+     375-428px screen, with the other half of the page empty. Two columns;
+     a tablet held upright fits four. */
   @media (max-width: 768px){
     .ais-head{padding:8px 16px 2px;}
     .ais-title{font-size:22px;}
     .ais-sub{padding:0 16px 8px;font-size:12.5px;}
-    .ais-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;padding:8px 16px 40px;}
-    .ais-grid .card{width:100% !important;min-width:0 !important;max-width:none !important;}
-    .ais-grid .why-chip{top:36px !important;left:8px;right:auto !important;max-width:calc(100% - 16px) !important;}
+    .ais-grid{grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:20px 12px;padding:8px 16px 40px;}
     .ais-empty{padding:48px 20px;}
+    .ais-ask{margin:10px 16px 0;}
+    .ais-privacy{margin:6px 16px 0;}
+    .ais-try{padding:10px 16px 12px;}
+    .ais-un,.ais-msg{padding-left:16px;padding-right:16px;}
   }`;
   const st = document.createElement('style'); st.id = 'ais-styles'; st.textContent = css; document.head.appendChild(st);
 }
@@ -53,13 +79,31 @@ function card(it) {
   c.innerHTML = `
     ${it.poster ? `<img class="card-poster" loading="lazy" src="${t(it.poster)}" alt="" style="width:100%;aspect-ratio:2/3;object-fit:cover;display:block">` : `<div class="card-fallback" style="width:100%;aspect-ratio:2/3;display:grid;place-items:center;color:#9aa0ad">${t(it.title || 'No image')}</div>`}
     ${it.rating ? `<div class="card-badge" style="position:absolute;top:8px;left:8px;background:rgba(0,0,0,.7);color:#f5c518;font-size:11px;font-weight:800;padding:3px 7px;border-radius:6px">★ ${Number(it.rating).toFixed(1)}</div>` : ''}
-    ${it.why ? `<div class="why-chip" title="${t(it.why)}" style="position:absolute;top:8px;right:8px;background:rgba(30,136,199,.92);color:#fff;font-size:10px;font-weight:700;padding:3px 7px;border-radius:6px;max-width:80%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${t(it.why)}</div>` : ''}
     <div class="card-info" style="position:absolute;inset:auto 0 0 0;padding:26px 10px 10px;background:linear-gradient(0deg,rgba(0,0,0,.9),transparent)">
       <div class="card-name" style="font-size:13px;font-weight:700;color:#fff">${t(it.title)}</div>
       <div class="card-year" style="font-size:11px;color:#9aa0ad">${t(it.year)}</div>
     </div>`;
   c.addEventListener('click', () => openDetail(it));
+  // "In library" / "Requested" on the poster, the same mark as on every other page.
+  const media = it.media === 'tv' || it.media === 'show' ? 'tv' : 'movie';
+  c.dataset.id = it.id; c.dataset.media = media;
+  if (it.inLibrary && window.mediaStatusCache) window.mediaStatusCache[media + ':' + it.id] = { status: 'in_library', label: 'In library' };
+  window.statusObserver?.observe(c);
   return c;
+}
+
+// The poster stays clean; the title and the reason stand under it.
+function tile(it) {
+  const f = document.createElement('div'); f.className = 'ais-it';
+  f.appendChild(card(it));
+  const text = document.createElement('div'); text.className = 'ais-text';
+  for (const [cls, v] of [['ais-t', it.title], ['ais-w', it.why]]) {
+    if (!v) continue;
+    const d = document.createElement('div'); d.className = cls; d.textContent = v; text.appendChild(d);
+  }
+  text.addEventListener('click', () => openDetail(it));
+  f.appendChild(text);
+  return f;
 }
 
 async function openDetail(item) {
@@ -130,12 +174,104 @@ function skeletonCards(n = 12) {
   return Array.from({ length: n }).map(() => '<div class="ais-skel" aria-hidden="true"></div>').join('');
 }
 
+// ---- Quick picks and "ask in your own words" --------------------------------
+// The answer is posters, not a chat. Kept while the page is open, so coming back
+// from another tab shows the same answer.
+const PICKS = [['short', 'Under two hours'], ['different', 'Something different'], ['library', 'Best I already have'], ['surprise', 'Surprise me']];
+let got = null;                 // { token, q, pick, data }
+let askSeq = 0;
+async function send(path, body) {
+  try {
+    const r = await fetch(path, body ? { method: 'POST', headers: { 'Content-Type': 'application/json', ...authHeaders() }, body: JSON.stringify(body) } : { headers: authHeaders() });
+    return await r.json();
+  } catch { return { error: 'NickSeer is not reachable right now.' }; }
+}
+const make = (tag, props = {}, text) => { const e = document.createElement(tag); for (const [k, v] of Object.entries(props)) k in e && k !== 'type' ? (e[k] = v) : e.setAttribute(k, v); if (text != null) e.textContent = text; return e; };
+
+function finderBar(host) {
+  const form = make('form', { className: 'ais-ask', role: 'search' });
+  const input = make('input', { type: 'text', maxLength: 300, placeholder: 'Something funny under two hours…', autocomplete: 'off', enterkeyhint: 'search', 'aria-label': 'Say what you feel like watching', 'data-nav': '' });
+  form.append(input, make('button', { type: 'submit', className: 'btn btn-accent', 'data-nav': '' }, 'Find'));
+  const privacy = make('p', { className: 'ais-privacy', id: 'aisPrivacy', hidden: true });
+  const row = make('div', { className: 'ais-try', role: 'group', 'aria-label': 'Quick picks' });
+  const box = make('div', { className: 'ais-got', hidden: true, 'aria-live': 'polite' });
+  host.append(form, privacy, row, box);
+  const press = () => row.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(!!got?.pick && b.dataset.pick === got.pick)));
+
+  // Only the newest request may draw; an older, slower one is dropped.
+  const run = async (what, job) => {
+    const seq = ++askSeq;
+    got = { token: tokenKey(), ...what, data: null };
+    press(); box.hidden = false;
+    box.innerHTML = '<div class="ais-msg" role="status"></div><div class="ais-grid">' + skeletonCards(6) + '</div>';
+    box.firstChild.textContent = what.q ? 'Looking…' : '';
+    const slow = what.q ? setTimeout(() => { if (seq === askSeq && box.firstChild) box.firstChild.textContent = 'The AI is still reading your question…'; }, 4000) : 0;
+    const data = await job();
+    clearTimeout(slow);
+    if (seq !== askSeq) return;
+    got.data = data;
+    if (box.isConnected) show();
+  };
+  const close = () => { askSeq++; got = null; box.hidden = true; box.innerHTML = ''; input.value = ''; press(); };
+  const ask = (q) => run({ q }, () => send('/api/discover/ask', { q }));
+  const again = (spec) => run({ q: got.q, before: '' }, () => send('/api/discover/ask', { spec }));
+  const without = (spec, id) => {
+    const s = structuredClone(spec), cut = id.indexOf(':');
+    if (cut > 0) { const k = id.slice(0, cut), v = id.slice(cut + 1); s[k] = s[k].filter((x) => x !== v); }
+    else if (id === 'years') { s.from = null; s.to = null; }
+    else s[id] = id === 'library' ? null : '';
+    return s;
+  };
+
+  function show() {
+    const d = got.data, un = make('div', { className: 'ais-un' });
+    box.innerHTML = '';
+    if (d.filters?.length) un.append('Looking for');
+    for (const f of d.filters || []) {
+      const b = make('button', { type: 'button', 'data-nav': '', 'aria-label': 'Remove ' + f.label }, f.label);
+      b.append(make('span', { 'aria-hidden': 'true' }, '✕'));
+      b.onclick = () => { const s = without(d.spec, f.id); if (d.filters.length > 1) again(s); else close(); };
+      un.append(b);
+    }
+    const x = make('button', { type: 'button', className: 'ais-close', 'data-nav': '' }, 'Close');
+    x.onclick = close; un.append(x); box.append(un);
+    const say = (text, label, fn) => { const p = make('div', { className: 'ais-msg' }, text); if (label) { const b = make('button', { type: 'button', 'data-nav': '' }, label); b.onclick = fn; p.append(b); } box.append(p); };
+    const items = d.items || [];
+    if (d.error) return say(d.error, 'Try again', () => (got.pick ? pick(got.pick) : ask(got.q)));
+    if (d.ask) say(d.ask);
+    if (d.failed) say(d.understood ? 'The AI did not answer, so NickSeer searched with the words it knows.' : 'The AI did not answer, and NickSeer did not find a genre, a length or a title in your words. Try a quick pick, or “a comedy under two hours”.');
+    else if (!d.understood && got.q && !d.ask) say('Try a genre, a length, an actor or a title you like. For example “a comedy under two hours”.');
+    if (d.marksFailed) say('Plex did not say what you have watched, so some of these may not be new to you.');
+    if (!items.length && (d.understood || got.pick)) say(d.hiddenSeen ? 'You have already seen everything that fits.' : 'Nothing fits all of that. Take one filter off.', d.hiddenSeen && d.spec ? 'Show what I have seen' : '', () => again({ ...d.spec, seen: 'yes' }));
+    if (!items.length) return;
+    if (d.unmatched?.length) say(`Nothing here matches “${d.unmatched.join('” or “').toLowerCase()}”. These fit the rest.`);
+    const grid = make('div', { className: 'ais-grid' });
+    items.forEach((it) => grid.appendChild(tile(it))); box.append(grid);
+    if (d.hiddenSeen && d.spec) say(`${d.hiddenSeen} more fit, but you have seen ${d.hiddenSeen === 1 ? 'it' : 'them'}.`, 'Show', () => again({ ...d.spec, seen: 'yes' }));
+    if (window.__nsScanImdb) window.__nsScanImdb();
+  }
+  const pick = (kind) => { input.value = ''; run({ pick: kind }, () => send('/api/discover/pick?kind=' + kind)); };
+  for (const [kind, label] of PICKS) { const b = make('button', { type: 'button', 'data-nav': '', 'data-pick': kind }, label); b.onclick = () => pick(kind); row.append(b); }
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const typed = input.value.trim(); if (!typed) { input.focus(); return; }
+    // An answer to the AI's own question belongs to what was asked before it.
+    const q = got?.data?.ask && got.q !== typed ? `${got.q}. ${typed}` : typed;
+    input.blur();       // puts the phone's keyboard away
+    ask(q);
+  });
+  if (got && got.token === tokenKey()) { if (got.data) { box.hidden = false; if (got.q) input.value = got.q; show(); } else got = null; } else got = null;
+  press();
+}
+
 async function render() {
   injectStyles();
   const root = app(); if (!root) return;
   const seq = ++renderSeq;
   stopPolling();
-  root.innerHTML = `<div id="aisView"><div class="ais-head"><div class="ais-title">AI Suggestions <span class="ais-badge" id="aisSrc">…</span></div></div><div class="ais-sub" id="aisSub">Building your picks…</div><div class="ais-grid" id="aisGrid">${skeletonCards()}</div></div>`;
+  root.innerHTML = `<div id="aisView"><div class="ais-head"><div class="ais-title">AI Suggestions <span class="ais-badge" id="aisSrc">…</span></div></div><div id="aisFind"></div><div class="ais-sub" id="aisSub">Building your picks…</div><div class="ais-grid" id="aisGrid">${skeletonCards()}</div></div>`;
+
+  finderBar(document.getElementById('aisFind'));
 
   // Paint what we showed last time while the request is in flight.
   let shown = '';
@@ -171,12 +307,14 @@ function paintError(msg) {
 function paint(d) {
   const src = document.getElementById('aisSrc'); const sub = document.getElementById('aisSub'); const grid = document.getElementById('aisGrid');
   if (!src || !sub || !grid) return;
+  const note = document.getElementById('aisPrivacy');
+  if (note) { note.hidden = !d.aiConfigured; note.textContent = d.aiName ? `Your question goes to ${d.aiName}. Your name and what you watched do not.` : 'Your question stays on your own server.'; }
   const days = d.days || (d.tuning && d.tuning.historyDays) || 60;
   grid.innerHTML = '';
 
   if (!d.aiConfigured) {
     src.textContent = 'not set up'; sub.textContent = 'No AI provider configured.';
-    grid.innerHTML = `<div class="ais-empty" style="grid-column:1/-1"><h3>Set up your AI brain</h3><p>Add your local model (llama.cpp/Ollama) or an OpenAI key for AI-ranked picks with reasons.</p><button class="ais-cta" id="aisCfg">Open Settings → AI suggestions</button></div>`;
+    grid.innerHTML = `<div class="ais-empty" style="grid-column:1/-1"><h3>Set up your AI brain</h3><p>The quick picks above work without AI. With an AI you also get ranked picks with reasons, and you can ask in your own words.</p><button class="ais-cta" id="aisCfg">Open Settings → AI suggestions</button></div>`;
     const b = document.getElementById('aisCfg'); if (b) b.onclick = () => document.getElementById('settingsBtn')?.click();
     return;
   }
@@ -187,7 +325,7 @@ function paint(d) {
     + (d.pending ? ' · quick picks shown — the AI is refining the order' : '');
   const items = d.items || [];
   if (!items.length) { grid.innerHTML = `<div class="ais-empty" style="grid-column:1/-1"><h3>No suggestions right now</h3><p>Try ⟳ refresh, or loosen the filters in Settings → AI suggestions.</p></div>`; return; }
-  items.forEach((it) => grid.appendChild(card(it)));
+  items.forEach((it) => grid.appendChild(tile(it)));
   if (window.__nsScanImdb) window.__nsScanImdb();   // ask imdb-badge to paint these
 }
 function isActive() { const b = document.querySelector('.nav-link[data-view="ai"]'); return b && b.classList.contains('active'); }

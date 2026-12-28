@@ -2,7 +2,7 @@
 // Implements instant offline launch, Stale-While-Revalidate caching,
 // and resilient shell fallback for home screen standalone apps.
 
-const CACHE_NAME = 'nickseer-pwa-v7.5';
+const CACHE_NAME = 'nickseer-pwa-v7.8';
 
 const PRECACHE_SHELL = [
   '/',
@@ -20,6 +20,9 @@ const PRECACHE_SHELL = [
   '/splash/splash-1125x2436.png',
   '/splash/splash-828x1792.png',
   '/splash/splash-750x1334.png',
+  '/fonts/geist-latin.woff2',
+  '/fonts/inter-greek.woff2',
+  '/css/fonts.css',
   '/css/styles.css',
   '/css/enhance.css',
   '/css/theme.css',
@@ -189,9 +192,7 @@ self.addEventListener('fetch', (event) => {
   // 3. Static assets (CSS, JS, SVG, PNG, fonts, TMDB posters) -> Stale-While-Revalidate
   const isStaticAsset =
     url.pathname.match(/\.(css|js|mjs|svg|png|jpg|jpeg|webp|ico|woff2|woff)$/i) ||
-    url.origin.includes('image.tmdb.org') ||
-    url.origin.includes('fonts.googleapis.com') ||
-    url.origin.includes('fonts.gstatic.com');
+    url.origin.includes('image.tmdb.org');
 
   if (isStaticAsset) {
     event.respondWith(

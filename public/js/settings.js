@@ -273,6 +273,9 @@ function field(label, path, value, opts = {}) {
   return row(label, opts.hint, `<input class="st-in" id="${id}" data-path="${path}" type="${opts.type || 'text'}" value="${escHTML(value ?? '')}" placeholder="${opts.ph || ''}" autocomplete="off" autocapitalize="off" spellcheck="false" />`, id);
 }
 
+// What leaves the house, said where the choice is made.
+const cloudNote = (who, more = '') => `<p class="st-aside">What ${who} gets: the questions people type, and for suggestions the titles someone watched lately. Never names, and never your other keys.${more}</p>`;
+
 function selectField(label, path, id, cur, numeric, hint) {
   const opt = cur != null && cur !== '' ? `<option value="${escHTML(cur)}" selected>${escHTML(cur)}</option>` : '<option value="">Choose after testing</option>';
   return row(label, hint, `<select class="st-in" id="${id}" data-path="${path}" ${numeric ? 'data-type="number"' : ''}>${opt}</select>`, id);
@@ -442,11 +445,14 @@ function renderTab(tab) {
 
     case 'ai':
       return intro('AI is optional. Without it, suggestions come from ratings and what you have watched.')
-      + group('', row('Use', '', seg('ai.provider', current.ai.provider, [['none', 'No AI'], ['openai', 'OpenAI'], ['ollama', 'My own server']])))
-      + `<div data-for="openai">${group('OpenAI', field('API key', 'ai.openaiApiKey', current.ai.openaiApiKey) + field('Model', 'ai.openaiModel', current.ai.openaiModel, { ph: 'gpt-4o-mini' }))}</div>`
+      + group('', row('Use', '', seg('ai.provider', current.ai.provider, [['none', 'No AI'], ['ollama', 'My own server'], ['claude', 'Claude'], ['openai', 'OpenAI'], ['gemini', 'Gemini'], ['openrouter', 'OpenRouter']])))
+      + `<div data-for="openai">${group('OpenAI', field('API key', 'ai.openaiApiKey', current.ai.openaiApiKey) + field('Model', 'ai.openaiModel', current.ai.openaiModel, { ph: 'gpt-4o-mini', hint: 'gpt-6-luna is quick and cheap.' }), cloudNote('OpenAI'))}</div>`
+      + `<div data-for="claude">${group('Claude', field('API key', 'ai.claudeApiKey', current.ai.claudeApiKey || '', { hint: 'From platform.claude.com.' }) + field('Model', 'ai.claudeModel', current.ai.claudeModel || '', { ph: 'claude-haiku-5-5' }), cloudNote('Anthropic'))}</div>`
+      + `<div data-for="gemini">${group('Gemini', field('API key', 'ai.geminiApiKey', current.ai.geminiApiKey || '', { hint: 'From aistudio.google.com.' }) + field('Model', 'ai.geminiModel', current.ai.geminiModel || '', { ph: 'gemini-3.5-flash-lite' }), cloudNote('Google', ' On the free plan, Google may use it to improve its products.'))}</div>`
+      + `<div data-for="openrouter">${group('OpenRouter', field('API key', 'ai.openrouterApiKey', current.ai.openrouterApiKey || '', { hint: 'From openrouter.ai.' }) + field('Model', 'ai.openrouterModel', current.ai.openrouterModel || '', { ph: 'anthropic/claude-haiku-5.5' }), cloudNote('OpenRouter', ' It passes everything on to the company that runs the model.'))}</div>`
       + `<div data-for="ollama">${group('Your server', field('Address', 'ai.ollamaUrl', current.ai.ollamaUrl, { ph: 'http://192.168.1.100:11434', hint: 'Ollama or llama.cpp.' })
         + field('Model', 'ai.ollamaModel', current.ai.ollamaModel, { ph: 'llama3.1' })
-        + field('Key', 'ai.localApiKey', current.ai.localApiKey || '', { ph: 'Optional', hint: 'Only if your server asks for one. Your OpenAI key is never sent to it.' }))}</div>`;
+        + field('Key', 'ai.localApiKey', current.ai.localApiKey || '', { ph: 'Optional', hint: 'Only if your server asks for one. Your other keys are never sent to it.' }), '<p class="st-aside">Nothing leaves your home when the server is in it.</p>')}</div>`;
 
     case 'users':
       return '<div id="usersPane"><p class="st-empty">Loading…</p></div>';

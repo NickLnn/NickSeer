@@ -30,6 +30,8 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 
+// As long as real ones get (the server cuts them at 60 characters).
+const AI_REASONS = ['Gritty crime saga with intense drama', 'Slow-burn mystery, like Severance', 'Because you finished Dune', 'Extraordinarily atmospheric psychological thriller, brooding'];
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(__dirname, '..', '..', 'public');
 const PORT = Number(process.argv[2] || 5099);
@@ -685,6 +687,21 @@ function api(pathname, url, body, req) {
     return { ratings, urls, keyed: true };
   }
 
+  // Quick picks and "ask in your own words". "nothing", "broken" and "vague" in the
+  // question show the other states.
+  if (pathname === '/api/discover/pick' || pathname === '/api/discover/ask') {
+    const q = String(body?.q || ''), kind = url.searchParams.get('kind');
+    const reasons = ['Comedy · 1 h 42 min', 'Because you watched Severance · 1 h 54 min', 'Comedy, crime · 1 h 38 min', 'War, which you rarely watch · 2 h 4 min'];
+    const items = allItems.slice(30, kind === 'surprise' ? 36 : 54).map((it) => ({ ...it, inLibrary: it.id % 3 === 0, why: it.media === 'tv' ? 'Drama, crime · 52 min an episode' : reasons[it.id % 4] }));
+    if (kind) return { items, history: true };
+    const later = (o) => new Promise((r) => setTimeout(r, Number(process.argv.find((a) => a.startsWith('--ask-delay='))?.split('=')[1] || 600), o));
+    if (q.includes('broken')) return later({ items: [], filters: [], spec: {}, by: 'words', failed: true, understood: false });
+    if (q.includes('vague')) return later({ items: [], filters: [], spec: {}, by: 'ai', ask: 'A movie or a series?', understood: false });
+    const spec = body?.spec || { media: 'movie', genres: ['comedy'], without: [], people: [], like: [], titles: [], words: [], maxMin: 120, library: true };
+    const filters = [spec.media && { id: 'media', label: 'Movies' }, ...spec.genres.map((g) => ({ id: 'genres:' + g, label: 'Comedy' })), spec.maxMin && { id: 'maxMin', label: 'Up to 2 h' }, spec.library && { id: 'library', label: 'In your library' }].filter(Boolean);
+    return later({ items: q.includes('nothing') ? [] : items, filters, spec, by: 'ai', understood: true, hiddenSeen: 3 });
+  }
+
   // Two-phase AI Suggestions: rule-based + pending for the first AI_PENDING_MS
   // after the first request, then the "AI-ranked" list (reversed, with reasons)
   // so the swap is visible. ?reset=1 restarts the clock.
@@ -693,8 +710,8 @@ function api(pathname, url, body, req) {
     if (!aiFirstSeen) aiFirstSeen = Date.now();
     const pending = Date.now() - aiFirstSeen < AI_PENDING_MS;
     const base = allItems.slice(0, 24);
-    const items = pending ? base : base.slice().reverse().map((it) => ({ ...it, why: 'Sandbox AI reason' }));
-    return { source: pending ? 'rules' : 'ai', days: 60, basedOn: ['Dune', 'Severance'], items, pending, aiConfigured: true, tuning: { historyDays: 60 } };
+    const items = pending ? base : base.slice().reverse().map((it) => ({ ...it, why: AI_REASONS[it.id % 4] }));
+    return { source: pending ? 'rules' : 'ai', days: 60, basedOn: ['Dune', 'Severance'], items, pending, aiConfigured: true, aiName: process.argv.includes('--cloud-ai') ? 'Claude (Anthropic)' : '', tuning: { historyDays: 60 } };
   }
 
   const libm = pathname.match(/^\/api\/discover\/library\/(item|show)\/(\d+)$/);
@@ -900,7 +917,7 @@ function api(pathname, url, body, req) {
       omdb: { apiKey: '' },
       imdb: { movieListId: '8647021', tvListId: '' },
       boxoffice: { source: 'bom', area: '' },
-      ai: { provider: 'none', openaiApiKey: '', openaiModel: 'gpt-4o-mini', ollamaUrl: '', ollamaModel: 'llama3.1', ollamaEmbedModel: 'nomic-embed-text' },
+      ai: { provider: 'none', openaiApiKey: '', openaiModel: 'gpt-4o-mini', ollamaUrl: '', ollamaModel: 'llama3.1', ollamaEmbedModel: 'nomic-embed-text', claudeApiKey: '', claudeModel: '', geminiApiKey: '', geminiModel: '', openrouterApiKey: '', openrouterModel: '' },
       recommendation: { level: 1, historyMonths: 12 },
       cache: { ttlHours: 24 },
       auth: { enabled: false, secret: '', users: [], approvals: false },
