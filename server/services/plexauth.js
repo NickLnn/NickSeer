@@ -104,6 +104,17 @@ export async function serverToken(token) {
   return (Array.isArray(list) ? list : []).find((r) => String(r.clientIdentifier || '') === id)?.accessToken || null;
 }
 
+// Every server an account can use, for connecting NickSeer to one of them
+// (plexlink.js). Holds keys: never send this to a browser as it is.
+export async function serversOf(token) {
+  const res = await fetch(`${PLEX_API}/resources?includeHttps=1&includeRelay=1`, { headers: { ...headers(), 'X-Plex-Token': token }, signal: AbortSignal.timeout(8000) });
+  if (!res.ok) throw new Error(`plex resources ${res.status}`);
+  const list = await res.json();
+  return (Array.isArray(list) ? list : [])
+    .filter((r) => String(r.provides || '').split(',').includes('server') && r.clientIdentifier)
+    .map((r) => ({ id: String(r.clientIdentifier), name: r.name || 'Plex server', owned: r.owned === true, token: r.accessToken || token, connections: Array.isArray(r.connections) ? r.connections : [] }));
+}
+
 // Build the hosted auth URL the browser must visit.
 export function authUrl(code, forwardUrl) {
   const params = new URLSearchParams();
@@ -114,4 +125,4 @@ export function authUrl(code, forwardUrl) {
   return `https://app.plex.tv/auth#?${params.toString()}`;
 }
 
-export default { createPin, checkPin, accountFor, serverAccess, serverToken, authUrl, clientId };
+export default { createPin, checkPin, accountFor, serverAccess, serverToken, serversOf, authUrl, clientId };

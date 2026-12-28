@@ -41,6 +41,7 @@ A modern, self-hosted discovery hub and request manager for **Plex** & **Jellyfi
 
 ### 👑 1. Multi-Server Plex Integration & Ownership Verification
 - **Multi-Server Detection:** Seamlessly switches between your owned servers and invited/shared friend servers with instant library section re-scanning.
+- **Connect Plex by signing in:** sign in with your Plex account, in the first setup or in Settings, and NickSeer finds your server and gets its token for you. You can still type the address and token yourself.
 - **Selective Library Sync:** Choose exactly which movie and TV libraries to scan for ownership and exclude shared friend libraries.
 - **Universal IMDb & TMDB Badges:** High-contrast yellow `[IMDb]` scores and secondary `[TMDB]` ratings on all posters and detail modals.
 - **Up-to-date IMDb ratings:** scores come from the ratings file IMDb publishes every day, so new releases show theirs too. No key or account is needed. Information courtesy of IMDb (https://www.imdb.com), used with permission, for personal and non-commercial use.
@@ -84,6 +85,8 @@ A modern, self-hosted discovery hub and request manager for **Plex** & **Jellyfi
 - **"Who's Watching?" Profile Picker:** Switch between family profiles seamlessly.
 - **Role-Based Access Control (RBAC):** Admin users manage users, approvals, and server settings. Standard user accounts (family/friends) are automatically restricted from viewing backend configurations, server hostnames, or other users' request history.
 - **Sign in with Plex:** One-click Plex OAuth authentication that auto-provisions user profiles — only for the owner of your Plex server and the people it is shared with; any other Plex account is refused. Works from phones and the installed Home Screen app as well as desktop.
+- **New sign-in page:** Plex comes first, with a passkey or a password as the other ways in.
+- **Welcome for new people:** the first time someone signs in, a short page shows what they can do. It appears once.
 - **Sign in with Face ID / Touch ID / Windows Hello:** after signing in once, add a passkey from the profile menu and use your device's unlock from then on. Requires the site to be served over https.
 - **Profile rules:** admins see every profile and can browse as any of them; standard users only ever see and use their own. The list of accounts is not shown to anyone who is signed out.
 - **View as a user:** when an admin picks a standard user's profile, NickSeer switches to that user for real — same Home, same request window, and requests go into the approval queue under their name. A "Back to <admin>" button in the top bar returns to the admin account without signing in again. The view-as session cannot change that user's sign-in or notification devices, and it ends after 12 hours.
@@ -160,11 +163,14 @@ docker compose up -d
 
 ### 3. Complete First-Run Setup
 1. Open your browser and navigate to **`http://<your-server-ip>:5056`** (or your Cloudflare Tunnel domain).
-2. The **First-Run Setup Wizard** will guide you through connecting:
+2. **Sign up.** Press **Sign up with Plex** using the account that owns the server, or choose a name and password. You become the admin, and from then on NickSeer asks people to sign in.
+3. The **First-Run Setup Wizard** then guides you through connecting:
+   - **Plex** (already done if you signed up with Plex): choose the libraries to use
    - **TMDB API Key** (Free from [themoviedb.org](https://www.themoviedb.org/settings/api))
-   - **Plex Server URL & Token**
-   - *(Optional)* **Radarr**, **Sonarr**, **Tautulli**, **SABnzbd**, **Gluetun**, and **Ollama**.
-3. Create your Administrator account or enable **"Sign in with Plex"**.
+   - *(Optional)* **Radarr**, **Sonarr**, **Tautulli** and **SABnzbd**
+4. *(Optional)* Add **Gluetun**, **Ollama**, Telegram, Discord and Requestrr later in **Settings**.
+
+Each step is checked and saved as you go, so you can close the page and continue later. Sign up before you make NickSeer reachable from the internet: the first person to sign up becomes the admin.
 
 ---
 
@@ -235,6 +241,7 @@ unbounded file and records request bodies in plaintext.
 npm test                          # offline, dependency-free unit suite
 node test/sandbox/server.mjs 5099 # UI sandbox at http://127.0.0.1:5099
 node test/sandbox/server.mjs 5099 --real-art   # same, with real TMDB artwork (for screenshots)
+node test/sandbox/setup.mjs 5096  # first setup and sign-in, on an empty throwaway config
 ```
 
 The **sandbox** serves the real `public/` directory against a fixture API so front-end changes

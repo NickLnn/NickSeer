@@ -12,6 +12,7 @@ import tautulli from '../services/tautulli.js';
 import sabnzbd from '../services/sabnzbd.js';
 import gluetun from '../services/gluetun.js';
 import watchlist from '../services/watchlist.js';
+import plexlink from '../services/plexlink.js';
 import * as telegram from '../services/telegram.js';
 import * as discord from '../services/discord.js';
 import { clear as clearCache } from '../lib/cache.js';
@@ -123,6 +124,26 @@ router.post('/test/:service', async (req, res) => {
   } catch (e) { res.status(200).json({ ok: false, error: e.message }); }
 });
 
+
+// "Sign in with Plex" to connect the server (services/plexlink.js). Admin only
+// like every /api/settings path. Answers never contain a Plex token.
+const linkFailed = (res, e) => res.status(e.status || 200).json({ ok: false, error: e.message });
+router.post('/plex/signin', async (req, res) => {
+  try { res.json({ ok: true, ...await plexlink.start(req.body?.forwardUrl) }); }
+  catch (e) { linkFailed(res, e); }
+});
+router.get('/plex/signin/:id', async (req, res) => {
+  try { res.json(await plexlink.check(req.params.id, req.query.state)); }
+  catch (e) { linkFailed(res, e); }
+});
+router.post('/plex/signin/:id/use', async (req, res) => {
+  const b = req.body || {};
+  try {
+    const r = await plexlink.use(req.params.id, b.state, { server: b.server, address: b.address, setup: b.setup === true, admin: req.user?.username });
+    if (r.ok) { clearCache(); if (load().configured) triggerWarm('plex-connected'); }
+    res.json(r);
+  } catch (e) { linkFailed(res, e); }
+});
 
 router.get('/plex/servers', async (req, res) => {
   try {

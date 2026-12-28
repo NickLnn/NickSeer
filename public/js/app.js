@@ -132,6 +132,9 @@ import { ICON, brandSvg } from './logos.js';
 import { renderTitlePage } from './titlepage.js';
 import { renderAllTime } from './alltime.js';
 import { pickBanner, changePicks } from './tastepick.js';
+import { openSetup } from './setup.js';
+import { showFirstVisit } from './firstvisit.js';
+import { returnedFromPlex, pendingPlex, finishPlex } from './plexlink.js';
 // Overlay lifecycle lives in its own module — see the note in overlay.js for
 // why it must not be imported from app.js.
 import { closeAllOverlays, applyScrollLock, releaseScrollLock, anyOverlayOpen, enableSheetDrag, clearSheetDrag } from './overlay.js';
@@ -549,8 +552,11 @@ function injectStyles() {
 }
 
 // ---------- boot ----------
+let plexLink = null;   // came back from Plex while connecting the server
 async function boot() {
   injectStyles();
+  plexLink = returnedFromPlex() || pendingPlex();
+  if (plexLink?.popup) return; // the small Plex window; the page behind it goes on
   // Coming back from Plex (or a sign-in another copy of the app started):
   // collect the token BEFORE deciding whether to show the login screen.
   let resumed = null;
@@ -566,8 +572,9 @@ async function afterAuth() {
   const b = bootstrapData || await fetchBootstrap();
   const health = b?.health || { configured: true };
 
-  if (health.configured === false) {
-    openSettings(true);
+  const runsIt = !b?.auth?.enabled || b.isAdmin;
+  if (health.configured === false && runsIt) {
+    openSetup(plexLink);
     return;
   }
 
@@ -580,6 +587,14 @@ async function afterAuth() {
   // over to a normal user.
   const locked = await lockedProfileUser();
   if (locked && !isOwnProfile(getProfile(), locked)) setProfile({ id: locked.username, name: locked.username });
+
+  // Once, for someone who was never here before.
+  if (b?.firstVisit && b.me?.user) await showFirstVisit({ name: b.me.user.username, approvals: b.auth?.approvals && !b.isAdmin });
+  if (plexLink && runsIt) {
+    const link = plexLink; plexLink = null;
+    // `at` = found on this device, not brought back by Plex: only if it was approved.
+    if (!link.at || (await finishPlex(link, 1)).ok) openSettings('plex', link);
+  }
 
   if (!getProfile()) {
     await chooseProfile(false);
@@ -606,6 +621,8 @@ document.addEventListener('settings:saved', async () => { await fetchBootstrap()
 document.getElementById('profileBtn')?.addEventListener('click', () => chooseProfile(true));
 document.getElementById('bottomProfileBtn')?.addEventListener('click', () => chooseProfile(true));
 document.getElementById('refreshBtn')?.addEventListener('click', async () => {
+  // First setup, sign-in or the welcome is open: nothing to refresh yet.
+  if (document.querySelector('#settings .su, #login:not(.hidden) .lg, .fv')) return;
   const btn = document.getElementById('refreshBtn'); btn.classList.add('spinning');
   try { await api('/api/settings/refresh', { method: 'POST' }); } catch { /* ignore */ }
   rowsCache = null; await showView(currentView, true); toast('Refreshed from source', 'ok');
@@ -2585,7 +2602,7 @@ function setAmbient(url) {
   ambient.style.opacity = '1';
 }
 function skeleton() { const cards = Array.from({ length: 7 }).map(() => '<div class="skeleton"></div>').join(''); return `<div style="height:40vh"></div><div class="row-head"><div class="row-title">Loading…</div></div><div class="skeleton-row">${cards}</div><div class="skeleton-row">${cards}</div>`; }
-function emptyState(title, sub, showSettings) { return el('div', { class: 'empty' }, [el('h3', {}, title), el('p', {}, sub || ''), showSettings ? el('button', { class: 'btn btn-accent', 'data-nav': '', style: 'margin-top:16px', onclick: () => openSettings(false) }, 'Open Settings') : null]); }
+function emptyState(title, sub, showSettings) { return el('div', { class: 'empty' }, [el('h3', {}, title), el('p', {}, sub || ''), showSettings ? el('button', { class: 'btn btn-accent', 'data-nav': '', style: 'margin-top:16px', onclick: () => openSettings() }, 'Open Settings') : null]); }
 // Upstream failures used to be indistinguishable from "nothing here": routes
 // answer 200 with { error, rows: [] }, so a TMDB or Plex outage rendered as an
 // empty shelf and read as a broken app. This states what failed and offers a
@@ -2596,7 +2613,7 @@ function errorState(title, detail, onRetry) {
     el('p', {}, detail || ''),
     el('div', { style: 'display:flex;gap:10px;justify-content:center;margin-top:16px;flex-wrap:wrap' }, [
       onRetry ? el('button', { class: 'btn btn-accent', 'data-nav': '', onclick: onRetry }, 'Retry') : null,
-      el('button', { class: 'btn', 'data-nav': '', onclick: () => openSettings(false) }, 'Open Settings')
+      el('button', { class: 'btn', 'data-nav': '', onclick: () => openSettings() }, 'Open Settings')
     ])
   ]);
 }

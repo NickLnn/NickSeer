@@ -1133,6 +1133,71 @@ await test('malformed tokens are rejected without throwing', () => {
   });
 }
 
+// --- connecting Plex by signing in, and the first sign up -------------------
+{
+  const link = (await import('../server/services/plexlink.js')).default;
+  const cfg = await import('../server/config.js');
+  const before = structuredClone(cfg.load()), realFetch = globalThis.fetch;
+  const json = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { 'content-type': 'application/json' } });
+  const net = { owned: true, right: '10.0.0.5', asked: [] };
+  globalThis.fetch = async (input, o = {}) => {
+    const u = new URL(String(input)), h = new Headers(o.headers || {}), tok = h.get('x-plex-token') || u.searchParams.get('X-Plex-Token') || '';
+    if (u.hostname === 'plex.tv') {
+      if (u.pathname.endsWith('/pins')) return json({ id: 77, code: 'c' });
+      if (u.pathname.includes('/pins/')) return json({ authToken: 'ACCOUNT-SECRET' });
+      if (u.pathname.endsWith('/user')) return json({ id: 5, username: 'olga', email: '', thumb: '' });
+      return json([{ name: 'Home', provides: 'server', clientIdentifier: 'M1', owned: net.owned, accessToken: 'SHARED-SECRET', connections: [{ address: '10.0.0.4', port: 32400, local: true, uri: '' }, { address: '10.0.0.5', port: 32400, local: true, uri: '' }] }]);
+    }
+    net.asked.push([u.hostname, u.pathname, tok]);
+    if (u.pathname === '/identity') return json({ MediaContainer: { machineIdentifier: u.hostname === net.right ? 'M1' : 'OTHER' } });
+    return json({ MediaContainer: { friendlyName: 'Home', version: '1', Directory: [{ key: '1', title: 'Movies', type: 'movie' }] } });
+  };
+  const fresh = (users = [], configured = false) => { const c = structuredClone(before); cfg.save({ ...c, configured, auth: { ...c.auth, enabled: false, users }, services: { ...c.services, plex: {} } }); net.asked = []; };
+  // Each run gets its own PIN state; the held sign-in is shared by the id.
+  try {
+    await test('Plex sign-in: a wrong state is refused and no token is ever answered', async () => {
+      fresh();
+      const s = await link.start('http://x/');
+      await assert.rejects(link.check(s.id, 'nope'), /not valid/);
+      const found = await link.check(s.id, s.state), used = await link.use(s.id, s.state, { server: 'M1', setup: true });
+      assert.equal(found.servers[0].name, 'Home');
+      assert.ok(!/SECRET/.test(JSON.stringify([s, found, used])));
+    });
+    await test('Plex sign-in: the token goes only to the machine that is that server', async () => {
+      fresh();
+      const s = await link.start('http://x/'); const r = await link.use(s.id, s.state, { server: 'M1' });
+      assert.equal(r.url, 'http://10.0.0.5:32400');
+      assert.ok(net.asked.filter((a) => a[0] === '10.0.0.4').every((a) => a[1] === '/identity' && !a[2]));
+      assert.ok(net.asked.filter((a) => a[1] === '/identity').every((a) => !a[2]));
+      assert.equal(cfg.load().services.plex.token, 'ACCOUNT-SECRET');
+    });
+    await test('Plex sign-in: the owner becomes admin only during the first setup', async () => {
+      fresh(); let s = await link.start('http://x/');
+      let r = await link.use(s.id, s.state, { server: 'M1', setup: true });
+      assert.equal(r.session.user.role, 'admin'); assert.equal(cfg.load().auth.enabled, true);
+      fresh([], true); r = await link.use(s.id, s.state, { server: 'M1', setup: true });
+      assert.equal(r.session, undefined); assert.equal(cfg.load().auth.users.length, 0);
+      fresh(); r = await link.use(s.id, s.state, { server: 'M1' }); assert.equal(r.session, undefined);
+    });
+    await test('Sign up with a password, then Plex: one admin, not two', async () => {
+      fresh([{ username: 'boss', role: 'admin', tokenVersion: 0 }]);
+      const s = await link.start('http://x/'); await link.use(s.id, s.state, { server: 'M1', setup: true, admin: 'boss' });
+      const users = cfg.load().auth.users;
+      assert.equal(users.length, 1); assert.equal(users[0].plexId, '5'); assert.equal(users[0].role, 'admin');
+    });
+    await test('Plex sign-in: nothing is saved when the server cannot be reached', async () => {
+      fresh(); net.right = 'nowhere';
+      const s = await link.start('http://x/'); const r = await link.use(s.id, s.state, { server: 'M1', setup: true });
+      assert.equal(r.unreachable, true); assert.ok(!cfg.load().services.plex.url); assert.equal(cfg.load().auth.users.length, 0);
+      assert.ok(net.asked.every((a) => !a[2]));
+    });
+    await test('The welcome for new people is shown once', async () => {
+      fresh(); await auth.createUser({ username: 'newbie', password: 'longenough1' });
+      assert.equal(auth.isNew('newbie'), true); auth.welcomed('newbie'); assert.equal(auth.isNew('newbie'), false);
+    });
+  } finally { globalThis.fetch = realFetch; cfg.save(before); }
+}
+
 // --- report -----------------------------------------------------------------
 
 console.log('\n' + results.join('\n'));

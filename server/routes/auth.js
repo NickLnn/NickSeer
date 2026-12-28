@@ -96,6 +96,33 @@ router.get('/me', (req, res) => {
   res.json({ ok: true, user: u });
 });
 
+// Saw the welcome for new people (public/js/firstvisit.js). An admin looking
+// around as someone else must not use up that person's welcome.
+router.post('/welcomed', (req, res) => {
+  const u = auth.verifyToken((req.headers['authorization'] || '').replace(/^Bearer\s+/i, ''));
+  if (u && !u.actingAdmin) auth.welcomed(u.username);
+  res.json({ ok: true });
+});
+
+// First-run sign up with a name and password. Only while NickSeer has no
+// account at all and setup is not finished; signing in is on from here.
+let signingUp = false;
+router.post('/signup', async (req, res) => {
+  const { username, password } = req.body || {};
+  const taken = () => !!load().configured || (load().auth?.users || []).length > 0;
+  if (signingUp || taken()) return res.status(403).json({ ok: false, error: 'This NickSeer already has an admin. Sign in instead.' });
+  if (typeof password !== 'string' || password.length < 8) return res.status(400).json({ ok: false, error: 'The password needs at least 8 characters.' });
+  signingUp = true;
+  try {
+    const user = await auth.createUser({ username, password, role: 'admin' });
+    auth.welcomed(user.username);
+    auth.ensureSecret(); update({ auth: { enabled: true } });
+    const r = await auth.login(user.username, password);
+    res.json({ ok: true, token: r.token, user: r.user });
+  } catch (e) { res.status(200).json({ ok: false, error: e.message }); }
+  finally { signingUp = false; }
+});
+
 // ---- Sign in with Plex ----
 // The Settings switch only hid the button; the endpoints still worked.
 function plexLoginOff(res) {

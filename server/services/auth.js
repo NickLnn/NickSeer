@@ -197,7 +197,7 @@ export async function createUser({ username, password, role = 'user', noPassword
   if (!password && !noPassword) throw new Error('password required');
   if (findUser(username)) throw new Error('user already exists');
   const creds = noPassword ? {} : await hashPassword(password);
-  update({ auth: addWithRid(load().auth?.users || [], { username, role, ...creds, tokenVersion: 0 }) });
+  update({ auth: addWithRid(load().auth?.users || [], { username, role, ...creds, tokenVersion: 0, isNew: true }) });
   return { username, role };
 }
 
@@ -212,6 +212,30 @@ export async function setPassword(username, password) {
   users[i] = { ...users[i], salt, hash, tokenVersion: (Number(users[i].tokenVersion) || 0) + 1 };
   update({ auth: { users } });
   return { username: users[i].username, role: users[i].role };
+}
+
+// `isNew` = has an account but was never here: they get a short welcome once.
+export function isNew(username) { return !!findUser(username)?.isNew; }
+export function welcomed(username) {
+  const users = [...(load().auth?.users || [])];
+  const i = users.findIndex((u) => u.username.toLowerCase() === String(username).toLowerCase());
+  if (i < 0 || !users[i].isNew) return;
+  const { isNew: _, ...rest } = users[i];
+  users[i] = rest;
+  update({ auth: { users } });
+}
+
+// First-run setup: the admin made a name and password first and then signed in
+// to Plex as the server's owner. Same person, so the account gets that Plex
+// identity (own watch history, and Plex sign-in from now on).
+export function linkPlex(username, account) {
+  const users = [...(load().auth?.users || [])];
+  const i = users.findIndex((u) => u.username.toLowerCase() === String(username).toLowerCase());
+  const pid = String(account.id || '');
+  if (i < 0 || !pid || users[i].plexId || users.some((u) => String(u.plexId || '') === pid)) return false;
+  users[i] = { ...users[i], plexId: pid, plexToken: account.token, thumb: account.thumb || users[i].thumb || '', email: account.email || users[i].email || '' };
+  update({ auth: { users } });
+  return true;
 }
 
 // Audit S5: removing or demoting the only admin left nobody able to open
@@ -309,7 +333,7 @@ export function upsertPlexUser(account, access = { verified: false }) {
   } else {
     // ensure unique username
     let n = uname, k = 1; while (users.find((u) => u.username.toLowerCase() === n.toLowerCase())) n = uname + (++k);
-    const added = addWithRid(users, { username: n, role, plexId: pid, thumb: account.thumb || '', plexToken: account.token, email: account.email || '', tokenVersion: 0 });
+    const added = addWithRid(users, { username: n, role, plexId: pid, thumb: account.thumb || '', plexToken: account.token, email: account.email || '', tokenVersion: 0, isNew: true });
     update({ auth: added });
     uname = n;
     const user = { username: uname, role, tokenVersion: 0 };
@@ -357,4 +381,4 @@ export function plexPinStateOk(id, state) {
   return !!state && safeEqual(plexPinState(id), state);
 }
 
-export default { ensureRequestrrIds, findByRequestrrId, visibleProfiles, plexPinState, plexPinStateOk, ensureSecret, hashPassword, verifyPassword, makeToken, makeActAsToken, verifyToken, listUsers, findUser, isEnabled, approvalsOn, hasAnyAdmin, createUser, setPassword, setRole, deleteUser, login, upsertPlexUser, findByPlexId };
+export default { isNew, welcomed, linkPlex, ensureRequestrrIds, findByRequestrrId, visibleProfiles, plexPinState, plexPinStateOk, ensureSecret, hashPassword, verifyPassword, makeToken, makeActAsToken, verifyToken, listUsers, findUser, isEnabled, approvalsOn, hasAnyAdmin, createUser, setPassword, setRole, deleteUser, login, upsertPlexUser, findByPlexId };

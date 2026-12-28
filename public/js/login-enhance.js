@@ -1,4 +1,5 @@
 import { escHTML } from './util.js';
+import { STARTER_POSTERS } from './starterposters.js';
 import { passkeySupported, passkeyLabel, passkeyLogin } from './passkey-client.js';
 // login-enhance.js — Aegean Login Overlay with Netflix-Style Dynamic Trending Wallpaper.
 // Client-side auth handler
@@ -9,6 +10,7 @@ function setToken(t) { localStorage.setItem(TOKEN_KEY, t); }
 function authHeaders() { const t = token(); return t ? { Authorization: 'Bearer ' + t } : {}; }
 
 const LOGO_SVG = `<svg viewBox="0 0 64 64" width="58" height="58" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="nickseer"><rect width="64" height="64" rx="16" fill="#1866A8"/><path d="M17 48V16h9v32z" fill="#fff"/><path d="M38 16h9v32h-9z" fill="#fff"/><path d="M17 16h9l21 32h-9z" fill="#8EC1EC"/></svg>`;
+const PLEX_SVG = '<svg viewBox="0 0 512 512" width="24" height="24" aria-hidden="true"><path fill="currentColor" d="m146.400 116 110.100 140-110.100 140h89.800l110.100-140-110.100-140Z"/></svg>';
 
 export async function getMe() {
   if (!token()) return null;
@@ -40,9 +42,9 @@ async function doLogin(username, password) {
 async function fetchWallpaper() {
   try {
     const res = await fetch('/api/public/backdrops').then((r) => r.json());
-    return res.posters || [];
+    return res.posters?.length ? res.posters : STARTER_POSTERS;
   } catch {
-    return [];
+    return STARTER_POSTERS;
   }
 }
 
@@ -53,56 +55,67 @@ export function renderAegeanLogin(onSuccess) {
   host.classList.remove('hidden');
 
   const paint = async () => {
-    const [st, posters] = await Promise.all([authStatus(), fetchWallpaper()]);
+    const st = await authStatus();
 
-    const mosaicHtml = (posters && posters.length)
-      ? `<div class="login-wallpaper-layer">
-           <div class="login-poster-mosaic">
-             ${posters.slice(0, 32).map((p) => `<div class="login-poster-item"><img src="${p}" alt="" loading="lazy" /></div>`).join('')}
-           </div>
-         </div>
-         <div class="login-vignette-overlay"></div>`
-      : '';
-
+    // Most people have a Plex account and no password here, so Plex comes first.
+    // Whoever used a password last time finds that form open.
+    const plex = st.plexLogin !== false;
+    let last = ''; try { last = localStorage.getItem('nickseer_signin_way') || ''; } catch { /* ignore */ }
+    const formOpen = !plex || last === 'password';
+    const passkey = passkeySupported();
     host.innerHTML = `
-      ${mosaicHtml}
-      <div class="login-card">
-        <div class="login-logo">${LOGO_SVG}</div>
-        <h1>Sign in to NickSeer</h1>
-        <p>Your family movie &amp; TV hub</p>
-        <div class="login-field"><label>Username</label><input id="laUser" autocomplete="username"></div>
-        <div class="login-field"><label>Password</label><input id="laPass" type="password" autocomplete="current-password"></div>
-        <button class="login-btn" id="laGo">Sign in</button>
-        ${st.plexLogin ? `<div class="login-or">or</div><button class="login-plex" id="laPlex"><svg width="18" height="18" viewBox="0 0 24 24"><path fill="#1b1b1b" d="M4 2h6l6 10-6 10H4l6-10z"/></svg> Sign in with Plex</button>` : ''}
-        ${passkeySupported() ? `<button class="login-passkey" id="laPasskey" type="button"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="15" r="4"/><path d="M10.85 12.15 19 4"/><path d="m18 5 2 2"/><path d="m15 8 2 2"/></svg> Sign in with ${passkeyLabel()}</button>` : ''}
-        <div class="login-err" id="laErr"></div>
+      <div class="lg">
+        <div class="lg-wall" aria-hidden="true"></div>
+        <div class="lg-main"><div class="lg-page">
+          <img class="lg-logo" src="/favicon.svg" alt="NickSeer" width="56" height="56">
+          <h1>Sign in to NickSeer</h1>
+          ${plex ? `<p class="lg-text">Use your own Plex account. First time here? Your NickSeer account is made for you.</p>
+          <button class="px-btn" id="laPlex" type="button" data-nav>${PLEX_SVG}<span>Sign in with Plex</span></button>` : '<p class="lg-text">Use the name and password you were given.</p>'}
+          ${passkey ? `<button class="lg-b" id="laPasskey" type="button" data-nav>Sign in with ${passkeyLabel()}</button>` : ''}
+          ${plex ? '<div class="lg-or"><span>or</span></div>' : ''}
+          <button class="lg-b" id="laOpen" type="button" data-nav aria-expanded="${formOpen}"${formOpen ? ' hidden' : ''}>Use a password</button>
+          <form id="laForm"${formOpen ? '' : ' hidden'}>
+            <label for="laUser">Name</label><input id="laUser" autocomplete="username" autocapitalize="off" spellcheck="false">
+            <label for="laPass">Password</label><input id="laPass" type="password" autocomplete="current-password">
+            <button class="lg-b go" id="laGo" type="submit" data-nav>Sign in</button>
+          </form>
+          <p class="lg-err" id="laErr" role="alert"></p>
+        </div></div>
       </div>`;
 
-    const err = host.querySelector('#laErr');
-    const pkBtn = host.querySelector('#laPasskey');
-    if (pkBtn) pkBtn.addEventListener('click', async () => {
+    const $ = (q) => host.querySelector(q);
+    // The posters come after; nobody has to wait for them to sign in.
+    fetchWallpaper().then((posters) => { const w = $('.lg-wall'); if (w) w.innerHTML = posters.slice(0, 24).map((p) => `<img src="${escHTML(p)}" alt="" onerror="this.remove()">`).join(''); });
+    const err = $('#laErr');
+    const remember = (way) => { try { localStorage.setItem('nickseer_signin_way', way); } catch { /* ignore */ } };
+    $('#laPasskey')?.addEventListener('click', async () => {
       err.textContent = '';
       const r = await passkeyLogin();
       if (r.ok) { setToken(r.token); try { localStorage.setItem('nickseer_last_user', r.user.username); } catch { /* ignore */ } finish(r.user); }
-      else if (!r.cancelled) err.textContent = r.error || 'Sign in failed';
+      else if (!r.cancelled) err.textContent = r.error || 'That did not work. Try again.';
     });
-    const goLocal = async () => {
-      const username = host.querySelector('#laUser').value.trim();
-      const password = host.querySelector('#laPass').value;
-      err.textContent = '';
+    $('#laOpen').addEventListener('click', () => { $('#laOpen').hidden = true; $('#laForm').hidden = false; $('#laUser').focus(); });
+    $('#laForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const username = $('#laUser').value.trim(), password = $('#laPass').value, go = $('#laGo');
+      if (!username || !password) { err.textContent = 'Type your name and password.'; return; }
+      err.textContent = ''; go.disabled = true; go.textContent = 'Signing in…';
       const r = await doLogin(username, password);
-      if (r.ok) { setToken(r.token); finish(r.user); }
-      else err.textContent = r.error || 'Sign in failed';
-    };
-
-    host.querySelector('#laGo').addEventListener('click', goLocal);
-    host.querySelector('#laPass').addEventListener('keydown', (e) => { if (e.key === 'Enter') goLocal(); });
-    host.querySelector('#laUser').addEventListener('keydown', (e) => { if (e.key === 'Enter') host.querySelector('#laPass').focus(); });
-
-    const plexBtn = host.querySelector('#laPlex');
-    if (plexBtn) plexBtn.addEventListener('click', () => plexOAuthFlow(null, (user) => finish(user), (msg) => { err.textContent = msg; }));
-
-    setTimeout(() => host.querySelector('#laUser')?.focus(), 80);
+      if (r.ok) { setToken(r.token); remember('password'); finish(r.user); return; }
+      go.disabled = false; go.textContent = 'Sign in';
+      err.textContent = r.error === 'Invalid username or password' ? 'Wrong name or password.' : r.error || 'That did not work. Try again.';
+      $('#laPass').select();
+    });
+    const plexBtn = $('#laPlex');
+    plexBtn?.addEventListener('click', () => {
+      const text = plexBtn.querySelector('span');
+      const free = () => { plexBtn.disabled = false; text.textContent = 'Sign in with Plex'; };
+      err.textContent = ''; plexBtn.disabled = true; text.textContent = 'Waiting for Plex…';
+      // The Plex window may be closed by hand: free the button again soon.
+      setTimeout(free, 15000);
+      plexOAuthFlow(null, (user) => { remember('plex'); finish(user); }, (msg) => { free(); err.textContent = msg; });
+    });
+    if (formOpen && matchMedia('(pointer: fine)').matches) setTimeout(() => $('#laUser')?.focus(), 80);
   };
 
   const finish = (user) => { host.classList.add('hidden'); onSuccess && onSuccess(user); };

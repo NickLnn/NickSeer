@@ -24,6 +24,7 @@ LOGOS.radarr = brandSvg('radarr', 24);
 // on the right. On a phone the list comes first and a page opens over it.
 import { toast , escHTML} from './util.js';
 import { loadWatchlist } from './settings-watchlist.js';
+import { signInToPlex, finishPlex, chooseServer } from './plexlink.js';
 
 const TABS = [
   { group: 'Movies and series', items: [
@@ -86,13 +87,18 @@ function authHeaders() {
   return t ? { Authorization: 'Bearer ' + t } : {};
 }
 
-export async function openSettings(firstRun = false) {
+// The first start of a new NickSeer has its own pages: setup.js.
+export async function openSettings(page = 'tmdb', plexLink = null) {
   current = await fetch('/api/settings', { headers: authHeaders() }).then((r) => r.json());
-  activeTab = 'tmdb';
+  activeTab = FLAT.some((t) => t.id === page) ? page : 'tmdb';
   edited = new Set();
   const overlay = document.getElementById('settings');
   if (overlay) overlay.classList.remove('hidden');
-  render(firstRun);
+  render();
+  if (plexLink) {
+    document.querySelector('#settings .st')?.classList.add('st-open');
+    finishPlexSignIn(plexLink);
+  }
 }
 
 function closeSettings() {
@@ -111,14 +117,14 @@ function stateOf(id) {
   return '';
 }
 
-function render(firstRun) {
+function render() {
   const el = document.getElementById('settings');
   if (!el) return;
 
   el.innerHTML = `
-    <div class="settings-modal-card st${firstRun ? ' st-first st-open' : ''}" role="dialog" aria-modal="true" aria-label="Settings">
+    <div class="settings-modal-card st" role="dialog" aria-modal="true" aria-label="Settings">
       <nav class="st-nav" aria-label="Settings pages">
-        <h2>${firstRun ? 'Set up NickSeer' : 'Settings'}</h2>
+        <h2>Settings</h2>
         ${TABS.map((g) => `
           <div class="st-navgroup">
             <h3>${g.group}</h3>
@@ -136,8 +142,7 @@ function render(firstRun) {
         <div class="st-body" id="settingsBody"></div>
         <footer class="st-foot">
           <span class="st-note" id="stNote" role="status"></span>
-          ${firstRun ? '<button type="button" class="st-btn" id="settingsSkipStep" data-nav>Skip</button><button type="button" class="st-btn go" id="settingsNextStep" data-nav>Next</button>' : ''}
-          <button type="button" class="st-btn go" id="settingsSave" data-nav>${firstRun ? 'Finish' : 'Save changes'}</button>
+          <button type="button" class="st-btn go" id="settingsSave" data-nav>Save changes</button>
         </footer>
       </div>
       <button type="button" class="st-x" id="settingsCloseBtn" data-nav title="Close" aria-label="Close settings">${line('<path d="M6 6l12 12M18 6L6 18"/>')}</button>
@@ -145,24 +150,21 @@ function render(firstRun) {
   `;
 
   const card = el.firstElementChild;
-  const next = () => showTab(FLAT[Math.min(FLAT.length - 1, FLAT.findIndex((t) => t.id === activeTab) + 1)].id, firstRun);
   card.querySelectorAll('.st-link').forEach((b) => b.addEventListener('click', () => {
     collect();
     card.classList.add('st-open');
-    showTab(b.dataset.tab, firstRun);
+    showTab(b.dataset.tab);
   }));
   card.querySelector('#settingsBack').addEventListener('click', backToList);
   card.querySelector('#settingsCloseBtn').addEventListener('click', closeSettings);
-  card.querySelector('#settingsSkipStep')?.addEventListener('click', next);
-  card.querySelector('#settingsNextStep')?.addEventListener('click', () => { collect(); next(); });
   card.querySelector('#settingsSave').addEventListener('click', () => {
     // The watchlist choices are stored on their own; this button saves them
     // too, and anything changed on other pages with them.
     const wl = activeTab === 'watchlist' && card.querySelector('#wlSave');
-    if (!wl) return save(firstRun);
+    if (!wl) return save();
     wl.click();
     edited.delete('watchlist');
-    if (edited.size) save(firstRun); else drawNote();
+    if (edited.size) save(); else drawNote();
   });
 
   const body = card.querySelector('#settingsBody');
@@ -174,7 +176,7 @@ function render(firstRun) {
   body.addEventListener('input', touched);
   body.addEventListener('change', touched);
 
-  showTab(activeTab, firstRun);
+  showTab(activeTab);
 }
 
 function drawNote() {
@@ -199,7 +201,7 @@ function drawNav() {
   });
 }
 
-function showTab(id, firstRun) {
+function showTab(id) {
   const el = document.getElementById('settings');
   const body = document.getElementById('settingsBody');
   if (!el || !body) return;
@@ -211,12 +213,6 @@ function showTab(id, firstRun) {
   body.scrollTop = 0;
   drawNav();
   drawNote();
-  if (firstRun) {
-    const last = id === FLAT[FLAT.length - 1].id;
-    el.querySelector('#settingsSkipStep').hidden = last;
-    el.querySelector('#settingsNextStep').hidden = last;
-    el.querySelector('#settingsSave').hidden = !last;
-  }
 
   // Wire Test buttons
   body.querySelectorAll('[data-test]').forEach(btn => {
@@ -239,6 +235,7 @@ function showTab(id, firstRun) {
   }
   if (activeTab === 'watchlist') loadWatchlist();
   if (activeTab === 'plex') {
+    body.querySelector('#stPlex').addEventListener('click', plexSignIn);
     const btn = body.querySelector('#btnLoadPlexLibs');
     if (btn) btn.onclick = (e) => { e.preventDefault(); e.stopPropagation(); loadPlexLibraries(true); };
     loadPlexServers();
@@ -396,7 +393,11 @@ function renderTab(tab) {
         + field('Series', 'imdb.tvListId', current.imdb.tvListId, { ph: 'Optional', hint: 'List number' }));
 
     case 'plex':
-      return group('Server',
+      return `<section class="st-group"><h4>Connect with your Plex account</h4><div class="st-box st-plex">
+          <p>${s.plex.url ? `Connected to <b>${escHTML(s.plex.server || s.plex.url)}</b>. Sign in again to change the server, or if Plex stopped answering.` : 'Sign in with the account that owns the server. NickSeer finds the server and gets its token for you.'}</p>
+          <button type="button" class="px-btn" id="stPlex" data-nav>${LOGOS.plex}<span>Sign in with Plex</span></button>
+          <p class="test-result" id="stPlexNote" role="status"></p><div id="stPlexServers"></div></div></section>`
+      + group('Or by hand',
         row('Server', 'Your own, or one a friend shares with you.', '<select class="st-in" id="plexServerDropdown"><option value="">Looking for servers…</option></select>', 'plexServerDropdown')
         + field('Address', 'services.plex.url', s.plex.url, { ph: 'http://192.168.1.100:32400' })
         + field('Token', 'services.plex.token', s.plex.token, { hint: 'Your X-Plex-Token.' }), testBlock('plex'))
@@ -490,6 +491,38 @@ function renderTab(tab) {
 
     default: return '';
   }
+}
+
+// Sign in with Plex on the Plex page. What it finds is saved at once by the
+// server; the token is never sent here.
+let stopPlex = null;
+const plexLabel = (t) => { const n = document.querySelector('#stPlex span'); if (n) n.textContent = t; };
+const plexNote = (t, bad) => { const n = document.getElementById('stPlexNote'); if (n) { n.textContent = t; n.className = 'test-result' + (bad ? ' bad' : t ? ' ok' : ''); } };
+function plexSignIn() {
+  const free = () => { stopPlex = null; plexLabel('Sign in with Plex'); };
+  if (stopPlex) { stopPlex(); free(); return; }
+  plexNote(''); document.getElementById('stPlexServers').innerHTML = '';
+  plexLabel('Waiting for Plex. Press to cancel');
+  stopPlex = signInToPlex({
+    done: (link, found) => { free(); plexServersFound(link, found); },
+    failed: (m) => { free(); plexNote(m, true); }
+  });
+}
+async function finishPlexSignIn(link) {
+  plexLabel('Finishing with Plex…');
+  const r = await finishPlex(link);
+  plexLabel('Sign in with Plex');
+  if (r.ok) plexServersFound(link, r); else plexNote(r.error, true);
+}
+function plexServersFound(link, found) {
+  const box = document.getElementById('stPlexServers');
+  if (!box) return;
+  chooseServer(box, link, found, { connected: async (r) => {
+    const fresh = await fetch('/api/settings', { headers: authHeaders() }).then((x) => x.json()).catch(() => null);
+    if (fresh?.services?.plex) current.services.plex = fresh.services.plex;
+    if (activeTab === 'plex') { edited.delete('plex'); showTab('plex'); }
+    plexNote(`Connected to ${r.server}. It is saved.`);
+  } });
 }
 
 let plexServersCache = [];
@@ -859,7 +892,7 @@ function buildPayloadFor(service) {
   return { services: { [service]: current.services[service] } };
 }
 
-async function save(firstRun) {
+async function save() {
   collect();
   const payload = JSON.parse(JSON.stringify(current));
   stripMasked(payload);
@@ -887,13 +920,13 @@ function stripMasked(obj) {
   }
 }
 
-document.getElementById('settingsBtn')?.addEventListener('click', () => openSettings(false));
+document.getElementById('settingsBtn')?.addEventListener('click', () => openSettings());
 document.addEventListener('nav:back', () => {
   const el = document.getElementById('settings');
-  if (!el || el.classList.contains('hidden')) return;
+  if (!el || el.classList.contains('hidden') || el.querySelector('.su')) return; // setup.js has its own back
   // On a phone, back goes from a page to the list first.
   const back = el.querySelector('#settingsBack');
-  if (back?.offsetParent && el.querySelector('.st-open:not(.st-first)')) backToList(); else closeSettings();
+  if (back?.offsetParent && el.querySelector('.st-open')) backToList(); else closeSettings();
 });
 
 export { closeSettings };

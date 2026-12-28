@@ -91,6 +91,7 @@ router.get('/bootstrap', (req, res) => {
       approvals: !!c.auth?.approvals
     },
     me: u ? { ok: true, user: u } : { ok: false },
+    firstVisit: !!u && !u.actingAdmin && auth.isNew(u.username),
     health: { ok: true, app: c.app.name, configured: !!c.configured },
     isAdmin: u?.role === 'admin',
     ui: { titlePage: c.app?.titlePage === 'classic' ? 'classic' : 'new' }
