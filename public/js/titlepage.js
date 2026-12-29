@@ -41,6 +41,14 @@ const revenue = (d, open) => {
   const label = `Number ${n} highest-grossing movie of all time worldwide. Show the top 20`;
   return el('span', { class: 'tp-rev' }, [el('span', {}, text), el('button', { class: 'tp-rank', type: 'button', 'data-nav': '', onclick: open, title: label, 'aria-label': label, html: `${I_CUP}<b>#${n}</b><i>all time</i>` })]);
 };
+// "#3 this weekend": its place in the weekend box office. Opens that list.
+const I_TICKET = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9V6h16v3a3 3 0 0 0 0 6v3H4v-3a3 3 0 0 0 0-6Z"/><path d="M14 6v12" stroke-dasharray="2 2.6"/></svg>';
+const weekendPlace = (d, open) => {
+  const n = Number(d.weekendRank?.rank);
+  if (!(n >= 1 && n <= 10)) return null;
+  const label = `Number ${n} at the box office this weekend. Show the list`;
+  return el('button', { class: 'tp-top tp-week', type: 'button', 'data-nav': '', title: label, 'aria-label': label, onclick: open, html: `${I_TICKET}<b>#${n}</b><i>this weekend</i>` });
+};
 const runtime = (m) => (!m ? '' : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`);
 const path = (url) => (String(url || '').match(/image\.tmdb\.org\/t\/p\/[^/]+(\/[^/?]+)$/) || [])[1] || '';
 const webUrl = (u) => (/^https?:\/\//i.test(u || '') ? u : null);
@@ -117,9 +125,13 @@ export function renderTitlePage(cardEl, d, item, h, { loading = false } = {}) {
       hero.replaceChildren(el('iframe', { src: `https://www.youtube.com/embed/${encodeURIComponent(d.trailerKey)}?autoplay=1&rel=0&playsinline=1`, title: `${d.title} trailer`, allow: 'accelerometer; autoplay; encrypted-media; gyroscope; picture-in-picture; fullscreen', allowfullscreen: '' }));
       hero.scrollIntoView({ block: 'nearest' });
     };
+    // "Trailer" on Home: opened to watch it, once.
+    if (item.play && !loading) { item.play = false; queueMicrotask(play); }
     hero.appendChild(el('button', { class: 'tp-play', type: 'button', 'data-nav': '', html: LOGO.youtube + '<span>Play trailer</span>', onclick: play }));
     trailerBtn = el('button', { class: 'tp-trailer', type: 'button', 'data-nav': '', 'aria-label': 'Play trailer', html: LOGO.youtube + '<span>Trailer</span>', onclick: play });
   }
+
+  if (item.play && !loading && !d.trailerKey) { item.play = false; toast('There is no trailer for this title', 'bad'); }
 
   // ---- title, facts line, scores
   const imdb = el('a', { class: 'tp-score', target: '_blank', rel: 'noopener noreferrer', 'data-nav': '', href: d.imdbUrl || null, html: LOGO.imdb }, []);
@@ -204,10 +216,11 @@ export function renderTitlePage(cardEl, d, item, h, { loading = false } = {}) {
   const rows = loading ? [] : [
     ['Top 10', ranks(d, 'netflix', h)],
     ['Popular', ranks(d, 'tmdb', h)],
+    ['Box office', weekendPlace(d, () => h.openBoxOffice('weekend', d.id))],
     ['Library', d.inLibrary ? ownTag(tv ? eps : 'In library') : null],
     ['Status', tv ? (d.seriesStatus === 'ended' ? 'Ended' : d.seriesStatus === 'continuing' ? 'Continuing' : d.status) : d.status],
     [tv ? 'First aired' : 'Release', day(d.releaseDate)],
-    ['Revenue', revenue(d, () => h.openAllTime({ id: d.id }))],
+    ['Revenue', revenue(d, () => h.openBoxOffice('alltime', d.id))],
     ['Budget', money(d.budget)],
     ['Language', d.originalLanguage ? h.resolveLanguage(d.originalLanguage, d.spokenLanguages) : ''],
     ['Country', country.length ? el('span', { class: 'tp-flags' }, country.map((c) => el('span', {}, [el('img', { src: c.flagUrl, srcset: c.flagSrcset, alt: '', width: '20', height: '14', onerror: (e) => e.target.remove() }), c.name]))) : null],

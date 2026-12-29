@@ -11,7 +11,8 @@ const TMP_FILE = path.join(CONFIG_DIR, 'settings.json.tmp');
 const DEFAULTS = {
   configured: false,
   // titlePage: 'new' | 'classic' (Settings › General) — which movie / series page.
-  app: { name: 'NickSeer', theme: 'dark', titlePage: 'new' },
+  // homePage: 'blocks' | 'rows' — how Home looks under the slideshow.
+  app: { name: 'NickSeer', theme: 'dark', titlePage: 'new', homePage: 'blocks' },
   services: {
     plex:     { url: '', token: '' },
     tautulli: { url: '', apikey: '' },

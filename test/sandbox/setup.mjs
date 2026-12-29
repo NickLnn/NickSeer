@@ -9,17 +9,16 @@
 //
 // It does not load server/index.js (that starts the monitoring and messages).
 import fs from 'fs';
-import os from 'os';
 import path from 'path';
+import { makeTmp } from '../tmp.mjs';
 
 const PORT = Number(process.argv[2]) || 5096;
 const ROOT = path.resolve(import.meta.dirname, '../..');
 // Real posters: the TMDB key is only read, kept in memory and never written.
 let tmdbKey = null;
 try { const t = JSON.parse(fs.readFileSync(path.join(ROOT, 'config/settings.json'), 'utf8')).tmdb; tmdbKey = t.readToken ? { bearer: t.readToken } : t.apiKey ? { key: t.apiKey } : null; } catch { /* no posters then */ }
-const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'nickseer-setup-'));
+const DIR = makeTmp('nickseer-setup-');
 process.env.CONFIG_DIR = DIR;
-process.on('exit', () => fs.rmSync(DIR, { recursive: true, force: true }));
 for (const s of ['SIGINT', 'SIGTERM']) process.on(s, () => process.exit(0));
 
 const box = { who: 'owner', hidden: false, pin: 900, approved: new Set() };

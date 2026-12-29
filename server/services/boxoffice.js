@@ -19,13 +19,39 @@ async function fetchHtml(url) {
   return res.text();
 }
 
-function weekendUrl(area) {
-  const q = area ? `?area=${encodeURIComponent(area)}` : '';
+function weekendUrl() {
   // /weekend/ is the INDEX of every weekend in the year ("Domestic Box Office
   // Weekends For 2026") and carries no per-film rows, so parsing it always
   // yielded zero results. /weekend/chart/ redirects to the current weekend
   // (e.g. /weekend/2026W36/), which is the actual chart.
-  return `${BOM}/weekend/chart/${q}`;
+  return `${BOM}/weekend/chart/`;
+}
+
+// The chart's redirect drops "?area=", so a country has to be asked for at the
+// weekend's own address. Other countries report later than the US: with fewer
+// than FEW films the weekend before is used, and after that the US chart, which
+// is then also named as such (`region`).
+const FEW = 5;
+async function weekendChart(area) {
+  const res = await fetch(weekendUrl(), { headers: { 'User-Agent': UA, Accept: 'text/html' }, redirect: 'follow', signal: AbortSignal.timeout(10000) });
+  if (!res.ok) throw new Error(`boxofficemojo ${res.status}`);
+  const html = await res.text();
+  const at = String(res.url || '').match(/\/weekend\/(\d{4})W(\d{2})\//);
+  if (area && at) {
+    const year = Number(at[1]), week = Number(at[2]);
+    const before = week > 1 ? [year, week - 1] : [year - 1, 52];
+    for (const [y, w] of [[year, week], before]) {
+      const chart = await fetchHtml(`${BOM}/weekend/${y}W${String(w).padStart(2, '0')}/?area=${encodeURIComponent(area)}`).then(parseWeekend).catch(() => null);
+      if (chart && chart.items.length >= FEW) return { ...chart, area };
+    }
+  }
+  return { ...parseWeekend(html), area: '' };
+}
+
+// "December 25-27, 2026" as "25 to 27 December".
+export function weekendDays(html) {
+  const m = html.match(/<h4[^>]*>\s*([A-Z][a-z]+) (\d{1,2})\s*[-\u2013]\s*(?:([A-Z][a-z]+) )?(\d{1,2}), \d{4}/);
+  return m ? `${m[2]}${m[3] ? ' ' + m[1] : ''} to ${m[4]} ${m[3] || m[1]}` : null;
 }
 
 export function parseWeekend(html) {
@@ -76,10 +102,18 @@ export function parseWeekend(html) {
       if (ints.length) weeks = ints[ints.length - 1];
     }
 
-    out.push({ rank: rank ?? out.length + 1, title, weekendGross, domesticTotal, weeks });
+    // Place last weekend, change in percent and cinemas. "-" means not known.
+    const cells = [...row.matchAll(/<td[^>]*class="([^"]*)"[^>]*>([\s\S]*?)<\/td>/gi)].map((m) => [m[1], m[2].replace(/<[^>]+>/g, '').trim()]);
+    const at = cells.findIndex(([c]) => /mojo-field-type-release(?:_group)?(?![_a-z])/.test(c)), pc = cells.findIndex(([c]) => /percent_delta/.test(c));
+    const whole = (t) => (/^[\d,]+$/.test(t || '') ? Number(t.replace(/,/g, '')) : null);
+    const lastRank = at === 2 ? whole(cells[1][1]) : null;
+    const change = pc > 0 && /\d/.test(cells[pc][1]) ? Number(cells[pc][1].replace(/[^\d.-]/g, '')) : null;
+    const cinemas = pc > 0 && cells[pc + 1] ? whole(cells[pc + 1][1]) : null;
+
+    out.push({ rank: rank ?? out.length + 1, title, weekendGross, domesticTotal, weeks, lastRank, change, cinemas });
     if (out.length >= 10) break;
   }
-  return { label, items: out };
+  return { label, days: weekendDays(html), items: out };
 }
 
 function decodeEntities(s) {
@@ -119,8 +153,7 @@ async function matchToTmdb(title) {
 export async function topWeekend() {
   const { boxoffice } = load();
   const area = boxoffice?.area || '';
-  const html = await fetchHtml(weekendUrl(area));
-  const { label, items } = parseWeekend(html);
+  const { label, days, items, area: shown } = await weekendChart(area);
   if (!items.length) throw new Error('Box Office Mojo returned no rows');
 
   // One TMDB match + one revenue lookup per row. Serially this was ~20 round
@@ -140,14 +173,27 @@ export async function topWeekend() {
       domesticTotalText: formatMoney(it.domesticTotal),
       worldwideTotal: worldwide,
       worldwideTotalText: formatMoney(worldwide),
-      weeks: it.weeks,
+      weeks: it.weeks, lastRank: it.lastRank, change: it.change, cinemas: it.cinemas,
       id: m?.id || null, media: 'movie', title: m?.title || it.title,
       year: m?.year || '', overview: m?.overview || '',
       poster: m?.poster || null, backdrop: m?.backdrop || null, rating: m?.rating || null,
       matched: !!m
     });
   });
-  return { source: 'box-office-mojo', region: area || 'US & Canada', weekLabel: label, items: enriched };
+  return { source: 'box-office-mojo', area: shown, asked: area, region: shown || 'US & Canada', weekLabel: label, days, items: enriched };
+}
+
+// What the page gets. TMDB's worldwide total can lag behind the cinemas' own
+// count; the larger of the two is the true one.
+export function weekendView(bo) {
+  return bo.items.map((it) => {
+    const world = it.worldwideTotal && it.worldwideTotal >= (it.domesticTotal || 0);
+    return {
+      rank: it.rank, id: it.id, media: 'movie', title: it.title, year: it.year, overview: it.overview, poster: it.poster, backdrop: it.backdrop, rating: it.rating,
+      weekend: it.weekendGrossText, total: world ? it.worldwideTotalText : it.domesticTotalText, totalKind: world ? 'worldwide' : 'domestic',
+      weeks: it.weeks, lastRank: it.lastRank, change: it.change, cinemas: it.cinemas
+    };
+  });
 }
 
 // ---- All-time worldwide top 20 -------------------------------------------------
@@ -232,4 +278,4 @@ export async function allTimeTop() {
   return { updatedAt: now.at, url: ALLTIME_URL, films };
 }
 
-export default { topWeekend, parseWeekend, formatMoney, parseAllTime, allTimeRank, allTimeTop };
+export default { topWeekend, weekendView, parseWeekend, formatMoney, parseAllTime, allTimeRank, allTimeTop };

@@ -90,7 +90,7 @@ async function build() {
 }
 
 function act(kind, btn) {
-  document.querySelector('.pm-pop')?.classList.add('hidden');
+  document.querySelector('.pm-wrap .pm-pop')?.classList.add('hidden');
   if (kind === 'back') { backToAdmin(btn && btn.dataset.admin); }
   else if (kind === 'switch') {
     localStorage.removeItem('nickseer_profile');

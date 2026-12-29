@@ -3,6 +3,8 @@
 //   no    — titles they marked "Not interested": never suggested again
 //   saw   — titles they marked "Seen it": watched somewhere else, so not suggested
 //   likes — titles they picked when they had not watched much yet
+//   want  — titles they said yes to in "Yes or no"
+//   deck  — the ten cards of today and what they answered
 //   shown — on how many days a title was near the front of a row on their Home,
 //           so one they keep passing over makes room for others
 // Kept per person in <CONFIG_DIR>/taste.json, never shared between people.
@@ -32,7 +34,7 @@ function all() {
   return state;
 }
 const keyOf = (who) => String(who || '').trim().toLowerCase() || '(nobody)';
-const EMPTY = Object.freeze({ no: {}, saw: {}, likes: {}, shown: {} });
+const EMPTY = Object.freeze({ no: {}, saw: {}, want: {}, likes: {}, shown: {} });
 const read = (who) => ({ ...EMPTY, ...all().people[keyOf(who)] });
 const edit = (who) => { const p = (all().people[keyOf(who)] ||= {}); for (const k of Object.keys(EMPTY)) p[k] ||= {}; return p; };
 const checked = (media, id) => { if (!['movie', 'tv'].includes(media) || !/^\d{1,10}$/.test(String(id))) throw new Error('bad title'); return `${media}:${id}`; };
@@ -56,6 +58,25 @@ export function notInterested(who) { return new Set(Object.keys(read(who).no)); 
 export function seenElsewhere(who) { return new Set(Object.keys(read(who).saw)); }
 export function setNotInterested(who, media, id, on) { mark('no', who, media, id, on); }
 export function setSeen(who, media, id, on) { mark('saw', who, media, id, on); }
+// Said yes to: [{ media, id, at }], latest first.
+export function wants(who) { return Object.entries(read(who).want).map(([k, at]) => ({ media: k.split(':')[0], id: Number(k.split(':')[1]), at })).sort((a, b) => b.at - a.at); }
+
+// Today's cards: { day, cards, said: { 'movie:1': 'want' | 'seen' | 'no' } }.
+export function deck(who, day = dayOf()) { const d = read(who).deck; return d?.day === day && d.cards?.length ? d : null; }
+export function setDeck(who, day, cards) { const d = (edit(who).deck = { day, cards, said: {} }); saveSoon(); return d; }
+const LIST = { want: 'want', seen: 'saw', no: 'no' };
+// One answer; `say` empty takes the last one back.
+export function answer(who, media, id, say, day = dayOf()) {
+  const k = checked(media, id), d = deck(who, day);
+  if (!d?.cards.some((c) => `${c.media}:${c.id}` === k)) throw new Error('That card is not from today');
+  if (say && !Object.hasOwn(LIST, say)) throw new Error('unknown answer');
+  const p = edit(who), had = d.said[k];
+  if (had) delete p[LIST[had]][k];
+  delete d.said[k];
+  if (say) { d.said[k] = say; mark(LIST[say], who, media, id, true); }
+  else if (!save()) throw new Error('Could not save it');
+  return d;
+}
 function mark(list, who, media, id, on) {
   const k = checked(media, id), marks = edit(who)[list];
   if (on) {
@@ -111,4 +132,4 @@ export function noteShown(who, keys, today = dayOf()) {
 // A new account with the same name must not inherit the old one's choices.
 export function forget(who) { if (all().people[keyOf(who)]) { delete state.people[keyOf(who)]; save(); } }
 
-export default { notInterested, setNotInterested, seenElsewhere, setSeen, likes, setLikes, askedAlready, stopAsking, shownFactor, noteShown, forget, dayOf };
+export default { wants, deck, setDeck, answer, notInterested, setNotInterested, seenElsewhere, setSeen, likes, setLikes, askedAlready, stopAsking, shownFactor, noteShown, forget, dayOf };

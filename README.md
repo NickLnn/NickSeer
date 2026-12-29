@@ -9,8 +9,13 @@ A modern, self-hosted discovery hub and request manager for **Plex** & **Jellyfi
 ## 📸 Screenshots
 
 <p align="center">
-  <img src="docs/screenshots/desktop-home.jpg" alt="NickSeer home page on a computer: a featured movie with its artwork, and a row of posters with IMDb ratings and library badges" width="800" /><br />
-  <sub>Home: what is trending, with IMDb ratings and what you already have.</sub>
+  <img src="docs/screenshots/desktop-home.jpg" alt="NickSeer home page on a computer: a featured title with its artwork, then Trending Movies with the first one open wide" width="800" /><br />
+  <sub>Home: the slideshow, then Trending Movies and Trending Series.</sub>
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/home-for-you.jpg" alt="Picked for you with Breaking Bad and four more titles, and Because you watched with a tab for each title" width="800" /><br />
+  <sub>Home, for each person: Picked for you says why, and Because you watched lets you choose the title.</sub>
 </p>
 
 <p align="center">
@@ -19,8 +24,13 @@ A modern, self-hosted discovery hub and request manager for **Plex** & **Jellyfi
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/top-20.jpg" alt="Top 20 of all time window: ranked movies with worldwide revenue, library status and Request buttons" width="800" /><br />
-  <sub>Top 20 of all time: worldwide revenue, what you have, and a button for what you don't.</sub>
+  <img src="docs/screenshots/box-office.jpg" alt="Box Office page: the three best earning movies of the weekend on a podium, the others as cinema tickets" width="800" /><br />
+  <sub>Box Office, this weekend: who earned what, who went up or down, and what you already have.</sub>
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/box-office-all-time.jpg" alt="Box Office page, All time: Avengers: Endgame, Avatar and Spider-Man on the podium and the next movies as tickets" width="800" /><br />
+  <sub>Box Office, all time: the worldwide top 20, with a button for what you do not have.</sub>
 </p>
 
 <p align="center">
@@ -39,7 +49,7 @@ A modern, self-hosted discovery hub and request manager for **Plex** & **Jellyfi
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/phones.jpg" alt="Three phones showing the NickSeer home page, a movie page and the Top 20 window" width="800" /><br />
+  <img src="docs/screenshots/phones.jpg" alt="Three phones showing Picked for you, a movie page and the Box Office page" width="800" /><br />
   <sub>On the phone: install it like an app.</sub>
 </p>
 
@@ -63,15 +73,20 @@ A modern, self-hosted discovery hub and request manager for **Plex** & **Jellyfi
 - **Movies and series together:** AI Suggestions shows both by turns, unless you ask for one of them. Each poster says *In library* when you already have it, or *Requested* when it is on its way.
 - **Posters first on Movies and TV:** both pages open with the posters. While a page loads, you see its shape instead of an empty screen.
 - **Up-to-date IMDb ratings:** scores come from the ratings file IMDb publishes every day, so new releases show theirs too. No key or account is needed. Information courtesy of IMDb (https://www.imdb.com), used with permission, for personal and non-commercial use.
-- **All-time box office rank:** a movie in the worldwide top 20 shows its place, such as #3, beside its revenue. Tap it to open the full top 20 with posters, revenue and what you already have, and request what is missing. The list comes from Box Office Mojo and keeps itself up to date.
+- **Box Office:** two lists, This weekend and All time, each with the top three on a podium and the rest as cinema tickets. See what every movie made, who went up or down, and what you already have, and request the rest with one tap. Choose the country in Settings.
+- **Box office places on a movie's page:** a movie in the weekend top 10 shows its place, such as #3 this weekend, and one in the worldwide top 20 of all time shows it beside its revenue. Tap either to open that list. The figures come from Box Office Mojo and keep themselves up to date.
 - **A Home page for each person:** suggestions come only from what that person has watched, requested or put on their Plex watchlist, never from anyone else on the server. The latest things they watched count most, and the page changes every day. Works with Tautulli, Plex, or both together.
 - **Ready to watch:** titles already on your Plex that you have not seen. It uses Plex's own watched marks for the server owner and for everyone who signs in with Plex, and the watch history for the others.
 - **Your year:** days of watching, favourite genres, the series you gave the most time and the actors you saw the most, for each year. It is in the profile menu and only you can open yours.
+- **Home in blocks:** Trending Movies, Trending Series, Picked for you with the reason, Because you watched (choose the title), and Ready to watch by length (under 2 hours, short series). Rest the mouse on a poster, or tap it on a phone, and it opens wide with its buttons. Prefer the plain rows? *Settings > General > Home page* brings them back.
+- **New and coming titles too:** about one in five suggestions is a movie or series that just came out or comes in the next months, marked *New* or *Coming* with the date. Only ones that fit what you watch.
+- **Yes or no:** ten titles a day to answer with a button or a swipe: I want this, Seen it or Not interested. Home learns from your answers. Saying yes keeps the title in a list and never sends a request by itself.
 - **Pick titles you like:** new people choose a few movies and series they enjoyed, and Home is personal from the first day.
 - **Not interested and Seen it:** two buttons on the titles suggested to you, on Home and in AI Suggestions. NickSeer stops suggesting that title to you. *Seen it* is also on the IMDb Top 250 lists, so you can mark what you watched before Plex, and it helps your suggestions. Press again to undo.
 - **Top 10 by streaming service:** the Streaming tab shows Netflix's own weekly Top 10 for your country, and the most popular titles on Disney+, Prime Video, HBO Max and Apple TV+ according to TMDB. A movie or series on one of these lists shows its place on its page; tap it to open the list.
 - **Search titles and people:** the search bar finds movies, TV shows, actors and directors. Matching people appear in their own row above the titles — tap one to open their page and filmography.
 - **Roomier search box:** on a computer it uses the free space next to the menu.
+- **Menu that always fits:** on smaller windows and tablets, menu words that have no room move under a *More* button, so no page is ever out of reach.
 - **Own fonts:** NickSeer serves its own fonts, so the page opens right away and nothing is asked from Google Fonts.
 
 ### 📱 2. Native Mobile App Experience (PWA) & Cloudflare Ready

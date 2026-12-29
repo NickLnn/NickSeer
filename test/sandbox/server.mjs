@@ -24,7 +24,7 @@ import http from 'http';
 import crypto from 'crypto';
 import { buildPersonView } from '../../server/services/personview.js';
 import { sumStorage } from '../../server/lib/quality.js';
-import { allTimeRank, allTimeTop } from '../../server/services/boxoffice.js';
+import { allTimeRank, allTimeTop, topWeekend, weekendView } from '../../server/services/boxoffice.js';
 import { serviceRows, titleRanks } from '../../server/services/streamcharts.js';
 import fs from 'fs';
 import path from 'path';
@@ -120,6 +120,7 @@ let sbLikes = [];         // titles picked on Home
 // (Plex, Radarr, Sonarr, notifications) stays stubbed, and nothing is written.
 const REAL_ART = process.argv.includes('--real-art');
 let realTmdb = null;
+let sbHomePage = 'blocks';    // Settings › General › Home page
 let sbTitlePage = 'new';      // Settings › General › Design
 const sbAsked = new Set();    // movie ids requested through the collection window
 if (REAL_ART) {
@@ -495,7 +496,7 @@ function sbApi(pathname, url, body, req) {
     return { ok: true, token: `sb:va:${t.username}:${me.username}`, user: { ...pub(t), actingAdmin: me.username } };
   }
   if (pathname === '/api/public/bootstrap') {
-    return { auth: { enabled: true, hasAdmin: true, plexLogin: true, approvals: false }, me: me ? { ok: true, user: pub(me) } : { ok: false }, health: { configured: true }, isAdmin: me?.role === 'admin', ui: { titlePage: sbTitlePage } };
+    return { auth: { enabled: true, hasAdmin: true, plexLogin: true, approvals: false }, me: me ? { ok: true, user: pub(me) } : { ok: false }, health: { configured: true }, isAdmin: me?.role === 'admin', ui: { titlePage: sbTitlePage, homePage: sbHomePage } };
   }
   if (pathname === '/api/auth/status') return { enabled: true, hasAdmin: true, plexLogin: true, approvals: false };
   if (pathname === '/api/auth/me') return me ? { ok: true, user: pub(me) } : { ok: false };
@@ -548,7 +549,7 @@ async function realDetail(media, id) {
     genres: d.genres.map((g) => g.name), runtime: d.runtime, rating: d.vote_average, imdbUrl: d.external_ids?.imdb_id ? `https://www.imdb.com/title/${d.external_ids.imdb_id}/` : null,
     poster: img(d.poster_path), backdrop: img(d.backdrop_path, 'original'), trailerKey: trailer?.key || null, inLibrary: own, isRequested: false,
     plexUrl: own ? 'https://app.plex.tv/desktop' : null, libraryKey: own ? '7000001' : null, arrUrl: own ? 'http://127.0.0.1:7878/x' : null, arrKind: own ? (media === 'tv' ? 'sonarr' : 'radarr') : null,
-    status: d.status, releaseDate: d.release_date || d.first_air_date, revenue: d.revenue, revenueRank: media === 'movie' ? await allTimeRank(d.external_ids?.imdb_id, d.revenue) : null, budget: d.budget, originalLanguage: d.original_language, spokenLanguages: d.spoken_languages,
+    status: d.status, releaseDate: d.release_date || d.first_air_date, revenue: d.revenue, revenueRank: media === 'movie' ? await allTimeRank(d.external_ids?.imdb_id, d.revenue) : null, weekendRank: media === 'movie' ? await sbWeekend().then((w) => { const hit = w.items.find((c) => String(c.id) === String(d.id)); return hit ? { rank: hit.rank, area: w.area } : null; }) : null, budget: d.budget, originalLanguage: d.original_language, spokenLanguages: d.spoken_languages,
     productionCountries: d.production_countries, productionCompanies: d.production_companies.map((c) => ({ id: c.id, name: c.name, logo: img(c.logo_path, 'w185') })),
     streamRanks: (await titleRanks(media, id)).map((r) => ({ ...r, logo: SB_LOGOS[r.key] ? img(SB_LOGOS[r.key], 'original') : null })),
     seriesStatus: media === 'tv' ? (/end|cancel/i.test(d.status) ? 'ended' : 'continuing') : null, episodesTotal: d.number_of_episodes || null, episodesOwned: own ? 9 : null, episodePercent: own ? 47 : null,
@@ -565,7 +566,46 @@ async function realCollection(id) {
   return sbCollection({ id: c.id, name: c.name, overview: c.overview, poster: img(c.poster_path), backdrop: img(c.backdrop_path, 'original') }, parts);
 }
 
+// Home as blocks: length, reasons, today's ten.
+const more = (i) => ({ ...i, minutes: i.media === 'movie' ? 88 + (Number(i.id) * 7) % 80 : undefined, seasons: i.media === 'tv' ? 1 + Number(i.id) % 4 : undefined, episodes: i.media === 'tv' ? 6 + (Number(i.id) % 4) * 9 : undefined, genre: i.media === 'tv' ? 'Drama' : 'Thriller' });
+const dated = (c, i) => (i % 5 === 3 && sbSoon.length ? more(sbSoon[(i * 3 + (i % 10 === 8 ? 0 : 1)) % sbSoon.length]) : i % 5 === 3 ? { ...c, ...(i % 10 === 8 ? { rating: undefined, imdbRating: undefined } : {}), date: new Date(Date.now() + (i % 10 === 8 ? 75 : -20) * 86400000).toISOString().slice(0, 10) } : c);
+const byName = new Map(), nameIt = (i) => byName.set(`${i.media}:${i.id}`, i);
+allItems.forEach(nameIt);
+let sbDeck = null, sbSoon = [], sbBox = null;
+// The real weekend chart, read once.
+const sbWeekend = () => (sbBox ||= topWeekend().then((bo) => ({ source: bo.source, area: bo.area, asked: bo.asked, days: bo.days, items: weekendView(bo) })).catch((e) => { sbBox = null; console.log('[box]', e.message); return { error: e.message, items: [] }; }));
+if (REAL_ART) {
+  // Real new and coming titles, in turn.
+  const on = (n) => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10), get = (a, b) => realTmdb.discover('movie', { sort_by: 'popularity.desc', with_original_language: 'en', 'primary_release_date.gte': on(a), 'primary_release_date.lte': on(b) }).then((x) => x.results.filter((c) => c.backdrop_path && c.poster_path).slice(4, 14)).catch(() => []);
+  const [soon, fresh] = await Promise.all([get(5, 150), get(-55, -5)]);
+  sbSoon = soon.flatMap((c, i) => [c, fresh[i]]).filter(Boolean).map((c) => { const it = makeItem(c.title, c.release_date.slice(0, 4), null, Math.round(c.vote_average * 10) / 10 || null, 'movie'); return Object.assign(it, { date: c.release_date, overview: c.overview, poster: realTmdb.img(c.poster_path, 'w500'), backdrop: realTmdb.img(c.backdrop_path, 'w1280') }, c.release_date > on(0) ? { rating: undefined } : {}); });
+} const sbWant = new Map(), sbHide = (c) => sbNo.has(`${c.media}:${c.id}`) || sbSaw.has(`${c.media}:${c.id}`);
+function homeRows() {
+  const turn = (a, b) => (a || []).flatMap((x, i) => [x, (b || [])[i]]).filter(Boolean);
+  const pool = [...new Map((USE_FIXTURES ? rows.slice(2).flatMap((r) => r.items) : [...turn(rows[4]?.items, rows[5]?.items), ...turn(rows[2]?.items, rows[3]?.items)]).map((i) => [`${i.media}:${i.id}`, i])).values()].map(more), mixed = pool;
+  const about = allItems.filter((i) => i.media === 'tv').slice(-3).concat(allItems.filter((i) => i.media === 'movie').slice(-2));
+  const take = (a, b) => mixed.slice(a, b), now = Date.now() / 1000;
+  return [
+    { title: 'Picked for you', kind: 'picked', items: take(0, 20).map((c, i) => ({ ...dated(c, i), why: 'Because you watched ' + about[i % 5].title })) },
+    { title: 'Ready to watch', kind: 'ready', items: take(20, 40), more: take(40, 52) },
+    ...about.map((a, i) => ({ title: (i === 4 ? 'Because you requested ' : 'Because you watched ') + a.title, kind: 'because', items: take(52 + i * 9, 61 + i * 9).concat(take(i, i + 3)).map((c, n) => dated(c, n + 6)), about: { media: a.media, id: a.id, title: a.title, backdrop: a.backdrop, via: i === 4 ? 'request' : undefined, plays: a.media === 'tv' ? 10 : 1, last: now - (i + 2) * 86400 * 3 } }))
+  ].map((r) => ({ ...r, items: r.items.filter((c) => !sbHide(c)), ...(r.more ? { more: r.more.filter((c) => !sbHide(c)) } : {}) }));
+}
+
 function api(pathname, url, body, req) {
+  if (pathname === '/api/discover/deck') {
+    if (sbHome === 'nobody') return { items: [], said: {}, wanted: [] };
+    sbDeck ||= { items: allItems.filter((_, i) => i % 9 === 4).slice(0, 10).map(more), said: {} };
+    if (req.method === 'POST') {
+      const k = `${body.media}:${body.id}`, had = sbDeck.said[k];
+      if (sbHome === 'broken') return { error: 'Could not save it' };
+      if (had) ({ want: sbWant, seen: sbSaw, no: sbNo })[had].delete(k);
+      delete sbDeck.said[k];
+      if (body.say) { sbDeck.said[k] = body.say; body.say === 'want' ? sbWant.set(k, byName.get(k)) : (body.say === 'seen' ? sbSaw : sbNo).add(k); }
+      return { ok: true, said: sbDeck.said, wanted: [...sbWant.values()].reverse() };
+    }
+    return { ...sbDeck, wanted: [...sbWant.values()].reverse() };
+  }
   const sb = sbApi(pathname, url, body, req);
   if (sb !== undefined) return sb;
   // Auth is reported as disabled so ensureAuth() short-circuits and the app
@@ -576,7 +616,7 @@ function api(pathname, url, body, req) {
       me: { ok: true, user: { username: 'Sandbox', name: 'Sandbox', role: 'admin' } },
       health: { configured: true },
       isAdmin: true,
-      ui: { titlePage: sbTitlePage }
+      ui: { titlePage: sbTitlePage, homePage: sbHomePage }
     };
   }
   // login-enhance.js's getMe() returns r.user and app.js reads .username off it.
@@ -626,12 +666,10 @@ function api(pathname, url, body, req) {
   if (pathname === '/api/sandbox/home') { sbHome = url.searchParams.get('mode') || ''; return { mode: sbHome }; }
   if (pathname === '/api/discover/home') {
     if (sbHome === 'cold' && !sbLikes.length) return { rows: [], cold: true, picks: 'ask' };
-    if (sbHome && sbHome !== 'cold') return { rows: [], cold: true, reason: sbHome === 'nobody' ? 'nobody' : undefined };
-    const kinds = [['Picked for you', 'picked'], ['Ready to watch', 'ready'], ['Because you watched Black Doves', 'because'], ['Because you watched Paper Tiger', 'because']];
-    const mine = rows.slice(2).concat(rows.slice(0, 2)).slice(0, 4);
-    return { cold: false, picks: sbLikes.length ? 'change' : undefined, rows: mine.map((r, i) => ({ title: kinds[i][0], kind: kinds[i][1], items: r.items.filter((c) => !sbNo.has(`${c.media}:${c.id}`) && !sbSaw.has(`${c.media}:${c.id}`)) })) };
+    if (sbHome && !['cold', 'broken'].includes(sbHome)) return { rows: [], cold: true, reason: sbHome === 'nobody' ? 'nobody' : undefined };
+    return { cold: false, picks: sbLikes.length ? 'change' : undefined, rows: homeRows() };
   }
-  if (pathname === '/api/discover/rows') return { rows: rows.slice(0, 2).map((r, i) => ({ ...r, title: ['Trending Movies', 'Trending Series'][i] })) };
+  if (pathname === '/api/discover/rows') return { rows: rows.slice(0, 2).map((r, i) => ({ ...r, title: ['Trending Movies', 'Trending Series'][i], ...(REAL_ART ? {} : { items: allItems.filter((x) => x.media === ['movie', 'tv'][i]).slice(0, 20) }) })) };
   if (pathname === '/api/discover/likes') {
     if (req.method !== 'POST') return { picked: sbLikes, titles: rows.slice(0, 4).flatMap((r) => r.items.slice(0, 10)).map((i) => ({ media: i.media, id: i.id, title: i.title, year: i.year, poster: i.poster })) };
     if (body.later) sbHome = ''; else sbLikes = body.titles;
@@ -654,8 +692,8 @@ function api(pathname, url, body, req) {
     return { items: pool.slice(0, 250) };
   }
   // Every third film is missing, one of those already asked for.
-  if (pathname === '/api/discover/boxoffice/alltime') return allTimeTop().then((t) => ({ ...t, films: t.films.map((f) => ({ ...f, inLibrary: Number(f.id) % 3 !== 0, isRequested: Number(f.id) % 9 === 0 })) })).catch((e) => ({ error: e.message, films: [] }));
-  if (pathname === '/api/discover/boxoffice') return { items: allItems.slice(0, 20) };
+  if (pathname === '/api/discover/boxoffice/alltime') return allTimeTop().then((t) => ({ ...t, films: t.films.map((f) => ({ ...f, inLibrary: Number(f.id) % 3 === 0, isRequested: Number(f.id) % 6 === 1 })) })).catch((e) => ({ error: e.message, films: [] }));
+  if (pathname === '/api/discover/boxoffice') return sbWeekend();
   // The real route returns a bare array of mini items, filtered by the query.
   if (pathname === '/api/discover/search') {
     const q = (url.searchParams.get('q') || '').toLowerCase();
@@ -670,11 +708,12 @@ function api(pathname, url, body, req) {
   // Phone slideshow: real pictures with --real-art, else none (the normal poster).
   if (pathname === '/api/discover/hero-art') return (async () => {
     const art = {};
-    if (realTmdb) for (const k of String(url.searchParams.get('ids') || '').split(',')) {
-      const it = byId.get(k.split(':')[1]), hit = it && ((await realTmdb.search(it.title, k.split(':')[0])).results || [])[0];
+    const logos = url.searchParams.get('logos') === '1';
+    if (realTmdb) await Promise.all(String(url.searchParams.get('ids') || '').split(',').map(async (k) => {
+      const it = byId.get(k.split(':')[1]), hit = it && ((await realTmdb.search(it.title, k.split(':')[0]).catch(() => ({}))).results || [])[0];
       const d = hit && await realTmdb.images(k.split(':')[0], hit.id).catch(() => null), p = d?.posters?.find((x) => !x.iso_639_1 && x.vote_count >= 1), l = d?.logos?.find((x) => x.iso_639_1 === 'en' && x.file_path.endsWith('.png'));
-      if (p) art[k] = { poster: realTmdb.img(p.file_path, 'original'), logo: l ? realTmdb.img(l.file_path) : null, ratio: l ? l.aspect_ratio : null };
-    }
+      if (p || (logos && l)) art[k] = { poster: p ? realTmdb.img(p.file_path, 'original') : null, logo: l ? realTmdb.img(l.file_path) : null, ratio: l ? l.aspect_ratio : null };
+    }));
     return { art };
   })();
 
@@ -912,10 +951,10 @@ function api(pathname, url, body, req) {
   // Settings pane fixtures. Shape mirrors config.js DEFAULTS (post-redacted()),
   // enough for renderTab() to build every pane without throwing.
   if (pathname === '/api/settings') {
-    if (body?.app) { sbTitlePage = body.app.titlePage || 'new'; return { ok: true, configured: true }; }
+    if (body?.app) { sbTitlePage = body.app.titlePage || 'new'; sbHomePage = body.app.homePage || 'blocks'; return { ok: true, configured: true }; }
     return {
       configured: true,
-      app: { name: 'NickSeer', theme: 'dark', titlePage: sbTitlePage },
+      app: { name: 'NickSeer', theme: 'dark', titlePage: sbTitlePage, homePage: sbHomePage },
       services: {
         plex: { url: 'http://plex.local:32400', token: '••••••••abcd' },
         tautulli: { url: '', apikey: '' },

@@ -2,11 +2,11 @@
 //   node test/passkey.test.mjs
 import crypto from 'crypto';
 import fs from 'fs';
-import os from 'os';
 import path from 'path';
 import assert from 'assert';
+import { makeTmp } from './tmp.mjs';
 
-process.env.CONFIG_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'ns-pk-'));
+process.env.CONFIG_DIR = makeTmp('ns-pk-');
 const pk = (await import('../server/services/passkey.js')).default;
 
 const b64u = (b) => Buffer.from(b).toString('base64url');
@@ -95,5 +95,4 @@ assert.equal(pk.removeAll(nick).removed, 1);
 assert.throws(() => pk.loginVerify(phone.assert(login())), /not registered/);
 const saved = fs.readFileSync(path.join(process.env.CONFIG_DIR, 'passkeys.json'), 'utf8');
 assert.ok(!/"d"\s*:/.test(saved));
-fs.rmSync(process.env.CONFIG_DIR, { recursive: true, force: true });
 console.log('ALL PASS');

@@ -14,6 +14,7 @@ import tautulli from '../services/tautulli.js';
 import engine from '../recommend/engine.js';
 import store from '../services/tastestore.js';
 import finder from '../recommend/finder.js';
+import home from '../recommend/home.js';
 import { understand, tidy } from '../recommend/ask.js';
 import { aiRerank, outside } from '../recommend/ai.js';
 import { load, update } from '../config.js';
@@ -27,7 +28,7 @@ import { allow } from '../lib/ratelimit.js';
 const FANOUT = 8;
 
 const router = express.Router();
-const WITH_TITLES = /\/(home|rows|streaming|trending|imdb-top|ai-suggest|new|anticipated|boxoffice|boxoffice\/alltime|search|(top|person|collection|movie|tv)\/[^/]+)$/;
+const WITH_TITLES = /\/(home|deck|rows|streaming|trending|imdb-top|ai-suggest|new|anticipated|boxoffice|boxoffice\/alltime|search|(top|person|collection|movie|tv)\/[^/]+)$/;
 router.use((req, res, next) => {
   if (req.method === 'GET' && WITH_TITLES.test(req.path)) { const send = res.json; res.json = (o) => send(ratings.attach(o)); }
   next();
@@ -86,6 +87,19 @@ router.post('/not-interested', (req, res) => {
   const { media, id, on, kind } = req.body || {};
   // kind 'seen' = "Seen it": watched somewhere Plex does not know about.
   try { store[kind === 'seen' ? 'setSeen' : 'setNotInterested'](personFor(req), media, id, on !== false); res.json({ ok: true }); }
+  catch (e) { res.status(400).json({ error: e.message }); }
+});
+// "Yes or no": ten titles a day.
+router.get('/deck', async (req, res) => {
+  const who = personFor(req);
+  try {
+    const d = await home.deck(who, await engine.recommend({ userId: who }));
+    res.json(d ? { items: d.cards, said: d.said, wanted: ratings.attach(await home.wanted(who)) } : { items: [], said: {}, wanted: [] });
+  } catch (e) { console.warn('[deck]', e.message); res.status(200).json({ error: 'Could not be read just now.', items: [] }); }
+});
+router.post('/deck', async (req, res) => {
+  const { media, id, say } = req.body || {}, who = personFor(req);
+  try { const d = store.answer(who, media, id, say || ''); res.json({ ok: true, said: d.said, wanted: ratings.attach(await home.wanted(who)) }); }
   catch (e) { res.status(400).json({ error: e.message }); }
 });
 // Titles a person says they like, for a Home of their own from the first day.
@@ -310,15 +324,15 @@ router.get('/ai-suggest', async (req, res) => {
 // ?ids=movie:550,tv:1396. A title without a clean poster is left out, and the
 // page keeps its normal poster. One nobody voted for is often labelled wrongly.
 const liked = (p) => (p.vote_average || 0) * (p.vote_count || 0) / ((p.vote_count || 0) + 3);
-const heroArt = (media, id) => cached(`heroart:v1:${media}:${id}`, 7 * TTL_DAY, async () => {
+const heroArt = (media, id) => cached(`heroart:v2:${media}:${id}`, 7 * TTL_DAY, async () => {
   const d = await tmdb.images(media, id), first = (l, ok) => (l || []).filter(ok).sort((a, b) => liked(b) - liked(a))[0];
   const poster = first(d.posters, (p) => !p.iso_639_1 && p.vote_count >= 1 && p.width >= 1000 && p.height > p.width);
   const logo = first(d.logos, (p) => p.iso_639_1 === 'en' && p.file_path.endsWith('.png') && p.aspect_ratio > 0.8);
-  return poster ? { poster: tmdb.img(poster.file_path, 'original'), logo: logo ? tmdb.img(logo.file_path) : null, ratio: logo ? logo.aspect_ratio : null } : { poster: null };
+  return poster ? { poster: tmdb.img(poster.file_path, 'original'), logo: logo ? tmdb.img(logo.file_path) : null, ratio: logo ? logo.aspect_ratio : null } : { poster: null, logo: logo ? tmdb.img(logo.file_path) : null, ratio: logo ? logo.aspect_ratio : null };
 });
 router.get('/hero-art', async (req, res) => {
-  const ids = [...new Set(String(req.query.ids || '').split(','))].filter((x) => /^(movie|tv):\d{1,9}$/.test(x)).slice(0, 8), art = {};
-  await mapLimit(ids, FANOUT, async (k) => { const a = await heroArt(...k.split(':')).catch(() => null); if (a?.poster) art[k] = a; });
+  const ids = [...new Set(String(req.query.ids || '').split(','))].filter((x) => /^(movie|tv):\d{1,9}$/.test(x)).slice(0, req.query.logos === '1' ? 24 : 8), art = {};
+  await mapLimit(ids, FANOUT, async (k) => { const a = await heroArt(...k.split(':')).catch(() => null); if (a?.poster || (req.query.logos === '1' && a?.logo)) art[k] = a; });
   res.json({ art });
 });
 
@@ -389,9 +403,32 @@ router.get('/live/users', async (req, res) => {
 router.get('/new', async (req, res) => { const media = req.query.media === 'tv' ? 'tv' : 'movie'; try { const data = await cached(`new:${media}`, TTL_DAY, async () => { const settled = await Promise.allSettled(tmdb.STREAMING.map((s) => tmdb.newlyAdded(s.key, media, 20))); const rows = []; settled.forEach((r, i) => { if (r.status === 'fulfilled' && r.value.items.length) rows.push({ title: `New on ${r.value.provider}`, kind: media, brand: tmdb.STREAMING[i].key, items: r.value.items.map(mini) }); }); return { rows }; }, isForce(req)); res.json(data); } catch (e) { res.status(200).json({ error: e.message, rows: [] }); } });
 
 async function withWorldwide(items) { return mapLimit(items, FANOUT, async (it) => { let ww = null; if (it.id) { try { const b = await tmdb.movieBrief(it.id); if (b && b.revenue) ww = b.revenue; } catch { /* ignore */ } } return { ...it, total: fmtMoney(ww) || it.total || null, totalKind: ww ? 'worldwide' : (it.totalKind || 'domestic') }; }); }
+// The weekend chart as the page gets it.
+// Kept for half a day: Monday's figures are estimates, and other countries report later.
+const weekendChart = (force) => cached(`boxoffice:bom:v2:${load().boxoffice?.area || 'US'}:${mondayKey()}`, 12 * TTL_HOUR, async () => {
+  const bo = await boxoffice.topWeekend();
+  return { source: bo.source, region: bo.region, area: bo.area, asked: bo.asked, days: bo.days, weekOf: bo.weekLabel || mondayKey(), note: 'Real weekend grosses (Box Office Mojo) · worldwide totals from TMDB.', items: boxoffice.weekendView(bo) };
+}, force);
+// A film's place in it, for its own page. Never waits long, and is empty when the chart is not there.
+let weekendRetryAt = 0;
+async function weekendPlace(id) {
+  if ((load().boxoffice?.source || 'bom') !== 'bom' || Date.now() < weekendRetryAt) return null;
+  // While the site is down, don't make every film's page ask again.
+  const chart = weekendChart(false).catch(() => { weekendRetryAt = Date.now() + 30 * 60000; return null; });
+  let timer;
+  const now = await Promise.race([chart, new Promise((r) => { timer = setTimeout(r, 1500, null); })]);
+  clearTimeout(timer);
+  const hit = now?.items.find((c) => String(c.id) === String(id));
+  return hit ? { rank: hit.rank, area: now.area || '' } : null;
+}
 router.get('/boxoffice', async (req, res) => {
-  const source = load().boxoffice?.source || 'bom'; const areaKey = load().boxoffice?.area || 'US';
-  try { if (source === 'bom') { const data = await cached(`boxoffice:bom:${areaKey}:${mondayKey()}`, 7 * TTL_DAY, async () => { const bo = await boxoffice.topWeekend(); return { source: bo.source, region: bo.region, weekOf: bo.weekLabel || mondayKey(), note: 'Real weekend grosses (Box Office Mojo) · worldwide totals from TMDB.', items: bo.items.map((it) => ({ rank: it.rank, id: it.id, media: 'movie', title: it.title, year: it.year, overview: it.overview, poster: it.poster, backdrop: it.backdrop, rating: it.rating, weekend: it.weekendGrossText, total: it.worldwideTotalText || it.domesticTotalText, totalKind: it.worldwideTotalText ? 'worldwide' : 'domestic', weeks: it.weeks })) }; }, isForce(req)); if (data.items && data.items.length) return res.json(data); } } catch (e) { console.warn('[boxoffice] BOM failed, proxy:', e.message); }
+  const source = load().boxoffice?.source || 'bom';
+  try {
+    if (source === 'bom') {
+      const data = await weekendChart(isForce(req));
+      if (data.items && data.items.length) return res.json(data);
+    }
+  } catch (e) { console.warn('[boxoffice] BOM failed, proxy:', e.message); }
   try { const data = await cached(`boxoffice:proxy:${mondayKey()}`, 7 * TTL_DAY, async () => { const t = await tmdb.inCinemasTop(10); const items = await withWorldwide(t.items.map((c, i) => ({ rank: i + 1, ...mini(c) }))); return { source: 'tmdb-proxy', weekOf: mondayKey(), note: 'In cinemas now · ranked by gross · worldwide totals from TMDB.', items }; }, isForce(req)); res.json(data); } catch (e) { res.status(200).json({ error: e.message, items: [] }); }
 });
 // Top 20 of all time (worldwide), with what is in the library or asked for.
@@ -621,8 +658,9 @@ router.get('/:media/:id', async (req, res) => {
       ? await arr.webUrl(kind, { tmdbId: d.id, tvdbId: d.external_ids?.tvdb_id })
       : null;
 
-    const [revenueRank, ranks] = await Promise.all([
+    const [revenueRank, weekendRank, ranks] = await Promise.all([
       media === 'movie' ? boxoffice.allTimeRank(imdbId, d.revenue) : null,
+      media === 'movie' ? weekendPlace(d.id) : null,
       streamcharts.titleRanks(media, d.id).catch(() => [])
     ]);
     const logos = ranks.length ? await brandLogos().catch(() => ({})) : {};
@@ -656,6 +694,7 @@ router.get('/:media/:id', async (req, res) => {
       releaseDate: d.release_date || d.first_air_date || null,
       revenue: d.revenue != null ? d.revenue : null,
       revenueRank,
+      weekendRank,
       streamRanks: ranks.map((r) => ({ ...r, logo: logos[r.key] || null })),
       budget: d.budget != null ? d.budget : null,
       originalLanguage: d.original_language || null,

@@ -197,6 +197,23 @@ function move(dir) {
     }
   }
 
+  // Up and down inside one block of Home (its tabs, posters, buttons) before
+  // going on to the next block.
+  const block = horizontal ? null : cur.closest('.hb');
+  if (block) {
+    const { strict, loose } = candidatesInDirection(items.filter((el) => block.contains(el)), cur, dir);
+    // Box Office: its sub tabs are at the far right, above nothing in particular.
+    // Down from them goes to number 1.
+    const first = dir === 'down' && cur.closest('.bo-tabs') && block.querySelector('.bo-step .hb-hit');
+    if (first) { setFocus(first); return; }
+    if (!strict.length && dir === 'up' && block.matches('.bo')) strict.push(...loose);
+    if (strict.length) {
+      strict.sort((x, y) => (x.primary * 1.5 + x.secondary) - (y.primary * 1.5 + y.secondary));
+      setFocus(strict[0].el);
+      return;
+    }
+  }
+
   // PASS 2 — global search (used for vertical movement, or when the current
   // element has no containing section at all, e.g. top bar / bottom nav).
   const { strict, loose } = candidatesInDirection(items, cur, dir);

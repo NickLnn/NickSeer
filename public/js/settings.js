@@ -491,7 +491,8 @@ function renderTab(tab) {
 
     case 'general':
       return group('', field('Name', 'app.name', current.app.name, { ph: 'NickSeer' })
-        + row('Design', 'For everyone. You can switch back at any time.', seg('app.titlePage', current.app.titlePage === 'classic' ? 'classic' : 'new', [['new', 'New'], ['classic', 'Previous']])))
+        + row('Design', 'For everyone. You can switch back at any time.', seg('app.titlePage', current.app.titlePage === 'classic' ? 'classic' : 'new', [['new', 'New'], ['classic', 'Previous']]))
+        + row('Home page', 'What is under the slideshow. The previous design always has rows.', seg('app.homePage', current.app.homePage === 'rows' ? 'rows' : 'blocks', [['blocks', 'Blocks'], ['rows', 'Rows']])))
       + group('Recommendations', row('Based on', '', seg('recommendation.level', current.recommendation.level, [[1, 'Ratings and history'], [3, 'AI as well']]))
         + field('Months to look back', 'recommendation.historyMonths', current.recommendation.historyMonths, { type: 'number', hint: 'How much of each person\'s own watch history counts. Newer counts more.' }));
 

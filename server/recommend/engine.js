@@ -248,23 +248,24 @@ export async function resolveTitle(t, byKey = new Map()) {
 }
 
 // The title itself, in the shape TMDB's lists have.
-export const briefOf = (media, id) => cached(`brief:${media}:${id}`, 7 * TTL_DAY, async () => {
+export const briefOf = (media, id) => cached(`brief:v2:${media}:${id}`, 7 * TTL_DAY, async () => {
   const d = await tmdb.brief(media, id);
   const keep = {};
   for (const k of ['title', 'name', 'original_title', 'original_name', 'release_date', 'first_air_date', 'poster_path', 'backdrop_path', 'overview', 'vote_average', 'vote_count', 'original_language']) if (d[k] != null) keep[k] = d[k];
-  return { ...keep, id: Number(id), media, genre_ids: (d.genres || []).map((g) => g.id) };
+  return { ...keep, id: Number(id), media, genre_ids: (d.genres || []).map((g) => g.id), genre: d.genres?.[0]?.name, minutes: Number(d.runtime) || undefined, seasons: d.number_of_seasons, episodes: d.number_of_episodes };
 });
 
 // Besides what they watched: titles they said they like, asked for, or put on
 // their Plex watchlist. Only ever this person's own.
-export function signalsFrom({ likes = [], requests = [], listed = [], seen = [] }, name, { months = 12, now = Date.now(), salt = '' } = {}) {
+export function signalsFrom({ likes = [], requests = [], listed = [], seen = [], wants = [] }, name, { months = 12, now = Date.now(), salt = '' } = {}) {
   const lower = String(name || '').trim().toLowerCase(), out = new Map();
   const from = now - months * 30.44 * 86400000;
   const fade = (at) => 0.25 + 0.75 * 0.5 ** (Math.max(0, now - (at || now)) / 86400000 / HALF_LIFE_DAYS);
-  const add = (s) => { const k = `${s.media}:${s.id}`; if (s.id && (s.title || s.via === 'seen') && !out.has(k)) out.set(k, s); };
+  const add = (s) => { const k = `${s.media}:${s.id}`; if (s.id && (s.title || s.via === 'seen' || s.via === 'want') && !out.has(k)) out.set(k, s); };
   for (const l of likes) add({ via: 'like', media: l.media, id: Number(l.id), title: l.title, at: l.at, weight: fade(l.at) });
   const mine = lower ? requests.filter((r) => String(r.by || '').trim().toLowerCase() === lower && !r.viaAdmin && (r.at || 0) >= from) : [];
   for (const r of mine.sort((a, b) => b.at - a.at)) add({ via: 'request', media: r.media === 'movie' ? 'movie' : 'tv', id: Number(r.tmdbId), title: r.title, at: r.at, weight: 0.7 * fade(r.at) });
+  for (const w of wants) if (w.at >= from) add({ via: 'want', media: w.media, id: Number(w.id), title: '', at: w.at, weight: 0.5 * fade(w.at) });
   for (const w of listed) add({ via: 'watchlist', media: w.media, id: Number(w.id), title: w.title, at: 0, weight: 0.4 });
   // Marked "Seen it" (oldest first here): as much as an undated watched mark in
   // Plex. The three latest, and three others that change every day.
@@ -276,7 +277,7 @@ export function signalsFrom({ likes = [], requests = [], listed = [], seen = [] 
 async function signalsOf(userId, months, salt) {
   const { name, account } = personOf(userId);
   const listed = account ? await cached(`taste:watchlist:${name.toLowerCase()}`, 6 * TTL_HOUR, () => watchlist.latestOf(account.username).catch((e) => { console.warn('[recommend] watchlist not read:', e.message); return []; })) : [];
-  return signalsFrom({ likes: store.likes(userId), requests: load().requests || [], listed, seen: [...store.seenElsewhere(userId)] }, name, { months, salt });
+  return signalsFrom({ likes: store.likes(userId), requests: load().requests || [], listed, seen: [...store.seenElsewhere(userId)], wants: store.wants(userId) }, name, { months, salt });
 }
 
 // One person's titles, library and seeds, resolved. Shared by Home, AI
@@ -297,7 +298,7 @@ export async function tasteOf(userId, { max = 24, months = load().recommendation
   const wishes = (await mapLimit(extra.filter((s) => !no.has(`${s.media}:${s.id}`) && !seen.ids.has(`${s.media}:${s.id}`)), FANOUT, async (s) => {
     try { const d = await briefOf(s.media, s.id); return seen.has(d) ? null : { ...s, title: s.title || d.title || d.name, brief: d, genre_ids: d.genre_ids, lang: d.original_language || 'en', last: s.at / 1000, finished: true }; } catch { return null; }
   })).filter(Boolean);
-  const room = { like: 20, request: 6, watchlist: 6, seen: 6 };
+  const room = { like: 20, request: 6, watchlist: 6, seen: 6, want: 6 };
   const seeds = max ? [...watchedSeeds, ...wishes.filter((s) => room[s.via]-- > 0)].sort((a, b) => b.weight - a.weight) : [];
   for (const s of wishes) if (s.via === 'like') seen.ids.add(`${s.media}:${s.id}`);
   for (const k of store.seenElsewhere(userId)) seen.ids.add(k);
@@ -345,6 +346,57 @@ export function goodEnough(c, { rating = 6.3, now = Date.now() } = {}) {
 }
 // Pulled towards the average when there are few votes.
 const quality = (c) => { const v = c.vote_count || 0; return Math.max(0, Math.min(1, ((v * (c.vote_average || 0) + 200 * 6.5) / (v + 200) - 5.5) / 3)); };
+
+// ---- New and coming ----
+// Suggestions come from what others watched too, so they lean on older titles.
+// This adds what came out in the last two months or comes in the next six: the
+// list is the same for everyone, who gets which title is not.
+const DAY = 86400000, NEW_DAYS = 60, COMING_DAYS = 180;
+export function ageOf(c, now = Date.now()) {
+  const at = Date.parse(c.release_date || c.first_air_date || c.date || '');
+  return !Number.isFinite(at) ? '' : at > now ? 'coming' : now - at <= NEW_DAYS * DAY ? 'new' : '';
+}
+const newAndComing = (day) => cached(`fresh:v1:${day}`, TTL_DAY, async () => {
+  const on = (n) => new Date(Date.now() + n * DAY).toISOString().slice(0, 10), jobs = [];
+  for (const media of ['movie', 'tv']) for (const [from, to] of [[-NEW_DAYS, 0], [1, COMING_DAYS]]) for (const page of [1, 2, 3]) jobs.push([media, from, to, page]);
+  const lists = await mapLimit(jobs, FANOUT, async ([media, from, to, page]) => {
+    const field = media === 'movie' ? 'primary_release_date' : 'first_air_date';
+    const r = await tmdb.discover(media, { sort_by: 'popularity.desc', [`${field}.gte`]: on(from), [`${field}.lte`]: on(to), page }).catch(() => null);
+    // How well known it is, next to the others of its kind.
+    return (r?.results || []).map((c, i) => ({ ...c, media, _known: 1 - ((page - 1) * 20 + i) / 80 }));
+  });
+  if (!lists.some((l) => l.length)) throw new Error('no new titles');
+  return lists.flat();
+});
+// The ones that fit this person, best first. `near` are the titles that came up
+// next to something they watched.
+export function freshFor(pool, taste, { langs = ['en'], near = new Map(), turn = () => 1, now = Date.now() } = {}) {
+  const once = new Map();
+  for (const c of pool || []) {
+    const k = `${c.media}:${c.id}`, age = ageOf(c, now), by = near.get(k);
+    if (!age || once.has(k) || !c.poster_path || !c.backdrop_path || !c.overview || !(c.genre_ids || []).length || !taste.allows(c)) continue;
+    if (age === 'new' && !goodEnough(c, { now })) continue;
+    const fit = taste.fit(c);
+    // Without such a link it has to be close: their genres and a language they watch.
+    if (!by && (fit < 0.5 || !langs.includes(c.original_language))) continue;
+    once.set(k, { ...c, _age: age, _score: (0.2 + fit) * (0.4 + (age === 'new' ? quality(c) : c._known || 0)) * (by ? 1.5 : 1) * turn(k),
+      ...(by ? { _via: by[1], _from: [by[0]] } : { _why: `${age === 'new' ? 'New' : 'Coming soon'}, in the genres you watch most` }) });
+  }
+  return [...once.values()].sort((a, b) => b._score - a._score);
+}
+// About one in five, a coming one and a new one in turn; none where the row has
+// one of that kind nearby already.
+export function weave(list, extra, { first = 8, every = 5, most = 4 } = {}) {
+  const out = [...list], used = new Set();
+  for (let i = 0; i < most && first + i * every < list.length; i++) {
+    const at = first + i * every, age = i % 2 ? 'new' : 'coming', other = i % 2 ? 'coming' : 'new';
+    const has = (a) => out.slice(at - 1, at + every - 1).some((c) => (c._age || ageOf(c)) === a);
+    const next = (a) => (has(a) ? null : extra.find((c) => c._age === a && !used.has(c)));
+    const c = has(age) ? null : next(age) || next(other);
+    if (c) { used.add(c); out.splice(at, 0, c); }
+  }
+  return out.slice(0, list.length);
+}
 
 // `turn` makes room for others: it lowers what was shown on earlier days and
 // shuffles close calls a little, differently every day.
@@ -419,14 +471,15 @@ async function compute({ userId, level, day, extra = '' }) {
   // The Refresh button (extra) asks for something else, so it shuffles more.
   const spread = extra ? 1 : 0.6;
   const turn = (key) => rest(key) * (1 - spread / 2 + spread * chance(salt + key));
-  const [feeds, trending] = await Promise.all([
+  const [feeds, trending, latest] = await Promise.all([
     mapLimit(seeds, FANOUT, async (seed) => {
       const [r, s] = await Promise.allSettled([tmdb.recommendations(seed.media, seed.id), tmdb.similar(seed.media, seed.id)]);
       return { seed, recs: r.value?.results || [], sims: s.value?.results || [] };
     }),
     // Page 1 is what the two shared trending rows show, so this starts at 2.
     mapLimit([['movie', 2], ['tv', 2], ['movie', 3], ['tv', 3]], 4, ([m, page]) => tmdb.trending(m, 'week', page)
-      .then((t) => (t.results || []).map((c) => ({ ...c, media: m }))).catch(() => []))
+      .then((t) => (t.results || []).map((c) => ({ ...c, media: m }))).catch(() => [])),
+    newAndComing(day).catch((e) => { console.warn('[recommend] new titles:', e.message); return []; })
   ]);
 
   const entryOf = (c) => (map ? plex.isMediaInLibrary(map, { id: c.id, media: c.media, title: c.title || c.name, originalTitle: c.original_title || c.original_name, year: yearOf(c) || '' }) : false);
@@ -463,6 +516,16 @@ async function compute({ userId, level, day, extra = '' }) {
   }
   const more = (await mapLimit(shelf.sort((a, b) => b[3] - a[3]).slice(0, 30), FANOUT, ([, media, id]) => briefOf(media, id).catch(() => null)))
     .filter((c) => c && c.poster_path && taste.allows(c) && (c.vote_average || 0) >= 5.5 && !seen.has(c));
+  // Something they may still want: not here, not asked for, not seen.
+  const near = new Map(), spoken = new Map();
+  for (const { seed, recs, sims } of feeds) {
+    for (const c of [...recs, ...sims]) if (!near.has(`${seed.media}:${c.id}`)) near.set(`${seed.media}:${c.id}`, [seed.title, seed.via]);
+    if (seed.lang) spoken.set(seed.lang, (spoken.get(seed.lang) || 0) + seed.weight);
+  }
+  const heard = [...spoken.values()].reduce((a, b) => a + b, 0);
+  const pool = [...latest, ...feeds.flatMap(({ seed, recs, sims }) => [...recs, ...sims].map((c) => ({ ...c, media: seed.media })))];
+  const recent = freshFor(pool, taste, { near, turn, langs: ['en', ...[...spoken].filter(([, w]) => w >= heard * 0.1).map(([l]) => l)] })
+    .filter((c) => !no.has(`${c.media}:${c.id}`) && !wanted.has(`${c.media}:${c.id}`) && !entryOf(c) && !seen.has(c));
   const months = cfg.recommendation.historyMonths || 12;
   const since = Date.now() / 1000 - months * 30.44 * 86400;
   const lately = titles.filter((t) => t.last >= since);
@@ -475,15 +538,20 @@ async function compute({ userId, level, day, extra = '' }) {
     picks = [...new Set(picks)];
   }
   const rows = [];
-  const add = (title, kind, list, min) => { if (list.length >= min) rows.push({ title, kind, items: normalize(take(list)) }); };
+  const add = (title, kind, list, min, extra) => { if (list.length >= min) rows.push({ title, kind, items: normalize(take(list)), ...extra }); };
 
-  add('Picked for you', 'picked', mixed(picks, 20, filmShare), 1);
+  // The first seven are the slideshow; that one keeps to titles that are out.
+  const best = mixed(picks, 20, filmShare), front = new Set(best);
+  add('Picked for you', 'picked', weave(best, recent.filter((c) => ![...front].some((x) => x.media === c.media && x.id === c.id))), 1);
   // Without the watched marks this would show things they have seen, so when
   // Plex could not be asked just now the row waits for the next time.
   if (!marksFailed) {
     const askedKeys = new Set(asked.map((c) => `${c.media}:${c.id}`));
     const rest1 = mixed(ready.filter((c) => !askedKeys.has(`${c.media}:${c.id}`)), 20, filmShare);
-    add('Ready to watch', 'ready', [...asked, ...rest1, ...mixed(more, 20, filmShare)].slice(0, 20), 3);
+    const all = [...asked, ...rest1, ...mixed(more, 20, filmShare)];
+    add('Ready to watch', 'ready', all.slice(0, 20), 3);
+    // For the length filter on Home: twenty alone often has nothing short.
+    if (all.length > 20) rows[rows.length - 1].more = normalize(take(all.slice(20, 40)));
   }
 
   // Six at most, only for titles they finished, latest first: always the three
@@ -503,7 +571,11 @@ async function compute({ userId, level, day, extra = '' }) {
       if (seed.genre_ids.length && !(c.genre_ids || []).some((g) => seed.genre_ids.includes(g))) return false;
       return !no.has(`${c.media}:${c.id}`) && !wanted.has(`${c.media}:${c.id}`) && !entryOf(c) && !seen.has(c);
     }).map((c, i, l) => [c, (1 - 0.6 * i / l.length) * turn(`${c.media}:${c.id}`)]).sort((a, b) => b[1] - a[1]).map((x) => x[0]);
-    add(because(seed.via, [seed.title]), 'because', list.slice(0, 20), 6);
+    const t = seed.via ? null : titles.find((x) => x.media === seed.media && x.title === seed.title);
+    const line = list.slice(0, 20), inLine = new Set(line.map((c) => c.id)), alike = Math.min(2, seed.genre_ids.length);
+    const own = recent.filter((c) => c.media === seed.media && !inLine.has(c.id) && fresh(c) && (ids.has(c.id) || (alike && c.genre_ids.filter((g) => seed.genre_ids.includes(g)).length >= alike)))
+      .sort((a, b) => ids.has(b.id) - ids.has(a.id));
+    add(because(seed.via, [seed.title]), 'because', weave(line, own, { first: 2, most: 3 }), 6, { about: { media: seed.media, id: seed.id, title: seed.title, via: seed.via, plays: t?.done || 0, last: t?.last || 0 } });
   }
 
   // The weekly pages can overlap, and a title no one rated yet is a guess.
@@ -511,6 +583,11 @@ async function compute({ userId, level, day, extra = '' }) {
   const trend = [...once.values()].filter((c) => goodEnough(c, { rating: 6 }) && !no.has(`${c.media}:${c.id}`) && !wanted.has(`${c.media}:${c.id}`) && fresh(c) && taste.allows(c) && !entryOf(c) && !seen.has(c))
     .map((c) => ({ ...c, _score: (0.2 + taste.fit(c)) * (0.4 + quality(c)) * turn(`${c.media}:${c.id}`) })).sort((a, b) => b._score - a._score);
   add('Trending, tuned to your taste', 'trending', mixed(trend, 20, filmShare), 5);
+
+  // Length, seasons and first genre, for the rows Home shows as more than posters.
+  const long = rows.flatMap((r) => (r.kind === 'trending' ? [] : [...r.items, ...(r.more || [])]));
+  await mapLimit(long, FANOUT, async (c) => { const d = await briefOf(c.media, c.id).catch(() => null); if (d) Object.assign(c, { minutes: d.minutes, seasons: d.seasons, episodes: d.episodes, genre: d.genre }); });
+  await mapLimit(rows.filter((r) => r.about), FANOUT, async (r) => { const d = await briefOf(r.about.media, r.about.id).catch(() => null); r.about.backdrop = tmdb.img(d?.backdrop_path, 'w1280'); });
 
   return { cold: false, day, extra, watched, seeds: seeds.map((s) => s.title), rows };
 }
@@ -528,12 +605,12 @@ export async function recommend(opts = {}) {
   // who answered change it for as long as it still matters.
   const few = r.reason !== 'nobody' && r.watched != null && r.watched < 5, picked = store.likes(opts.userId).length > 0;
   const ask = few && !picked && !store.askedAlready(opts.userId) ? 'ask' : r.reason !== 'nobody' && r.watched < 20 && (picked || few) ? 'change' : undefined;
-  return { ...r, picks: ask, rows: r.rows.map((row) => ({ ...row, items: row.items.filter((c) => !no.has(`${c.media}:${c.id}`)) })).filter((row) => row.items.length) };
+  return { ...r, picks: ask, rows: r.rows.map((row) => ({ ...row, items: row.items.filter((c) => !no.has(`${c.media}:${c.id}`)), ...(row.more ? { more: row.more.filter((c) => !no.has(`${c.media}:${c.id}`)) } : {}) })).filter((row) => row.items.length) };
 }
 // Their answers changed: the saved rows are no longer right.
 export function forgetRows(userId) {
   const who = String(userId || '');
-  delPrefix(`recs:v4:${who ? `u:${who.toLowerCase()}` : 'default'}:`);
+  delPrefix(`recs:v6:${who ? `u:${who.toLowerCase()}` : 'default'}:`);
   delPrefix(`ai-suggest:v7:${who || 'all'}:`);
 }
 
@@ -559,12 +636,12 @@ export const titlesToPick = () => cached('taste:pick', 7 * TTL_DAY, async () => 
 // was in view, i.e. the front of each row.
 export function noteHome(userId, r) {
   if (!r?.rows?.length) return;
-  store.noteShown(userId, r.rows.flatMap((row) => row.items.slice(0, 6).map((c) => `${c.media}:${c.id}`)));
+  store.noteShown(userId, r.rows.flatMap((row) => row.items.slice(0, row.kind === 'picked' ? 12 : 6).map((c) => `${c.media}:${c.id}`)));
 }
 async function saved({ userId, level, force, wait } = {}) {
   const useLevel = level || load().recommendation.level;
   // The number goes up when older saved rows must not be used any more.
-  const key = `recs:v4:${userId ? `u:${String(userId).toLowerCase()}` : 'default'}:${useLevel}`;
+  const key = `recs:v6:${userId ? `u:${String(userId).toLowerCase()}` : 'default'}:${useLevel}`;
   const day = store.dayOf();
   const had = get(key);
   const old = force ? undefined : had;
@@ -592,13 +669,14 @@ async function libraryOrNull() {
 function because(via, names) {
   const n = names.join(', ');
   return via === 'like' ? `Because you like ${n}` : via === 'request' ? `Because you requested ${n}`
-    : via === 'watchlist' ? `Because ${n} ${names.length > 1 ? 'are' : 'is'} on your watchlist` : `Because you watched ${n}`;
+    : via === 'want' ? `Because you want to see ${n}` : via === 'watchlist' ? `Because ${n} ${names.length > 1 ? 'are' : 'is'} on your watchlist` : `Because you watched ${n}`;
 }
 function normalize(list) {
   return (list || []).map((c) => ({
     id: c.id, media: c.media, title: c.title || c.name, year: String(yearOf(c) || ''),
     overview: c.overview, poster: tmdb.img(c.poster_path, 'w500'), backdrop: tmdb.img(c.backdrop_path, 'w1280'),
-    rating: c.vote_average, why: c._why || (c._from ? because(c._via, c._from) : undefined)
+    // A score from a handful of people, or from before it is out, says nothing.
+    date: c.release_date || c.first_air_date || undefined, rating: ageOf(c) === 'coming' || (ageOf(c) && (c.vote_count || 0) < 10) ? undefined : c.vote_average, why: c._why || (c._from ? because(c._via, c._from) : undefined)
   }));
 }
 

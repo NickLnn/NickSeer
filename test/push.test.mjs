@@ -3,11 +3,11 @@
 //   node test/push.test.mjs
 import crypto from 'crypto';
 import fs from 'fs';
-import os from 'os';
 import path from 'path';
 import assert from 'assert';
+import { makeTmp } from './tmp.mjs';
 
-process.env.CONFIG_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'ns-push-'));
+process.env.CONFIG_DIR = makeTmp('ns-push-');
 const push = (await import('../server/services/push.js')).default;
 
 // --- a fake browser subscription
@@ -73,5 +73,4 @@ console.log('ok  routing, dead-device cleanup');
 
 const saved = JSON.parse(fs.readFileSync(path.join(process.env.CONFIG_DIR, 'push.json'), 'utf8'));
 assert.ok(saved.vapid.privateJwk.d && saved.subs.length === 1);
-fs.rmSync(process.env.CONFIG_DIR, { recursive: true, force: true });
 console.log('ALL PASS');

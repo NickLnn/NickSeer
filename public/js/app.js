@@ -141,6 +141,8 @@ import { ICON, brandSvg } from './logos.js';
 import { renderTitlePage } from './titlepage.js';
 import { renderAllTime } from './alltime.js';
 import { pickBanner, changePicks } from './tastepick.js';
+import { homeBlocks } from './homeblocks.js';
+import { boxOffice } from './boxoffice.js';
 import { openSetup } from './setup.js';
 import { showFirstVisit } from './firstvisit.js';
 import { returnedFromPlex, pendingPlex, finishPlex } from './plexlink.js';
@@ -911,6 +913,9 @@ async function renderHome(force, seq) {
   const askHost = el('div', { id: 'homeAsk' });
   const persoHost = el('div', { id: 'homePerso' });
   const curatedHost = el('div', { id: 'homeCurated' });
+  // Settings › General › Home page. The previous design always has the rows.
+  const blocks = !classicTitlePage() && bootstrapData?.ui?.homePage !== 'rows' ? homeBlocks({ ...blockHelpers, query: userQuery() }) : null;
+  blocks?.start(alive);
   // The skeleton showView() painted stays up until the first source lands, so
   // the page never flashes empty between the skeleton and real content.
   let hostsMounted = false;
@@ -929,7 +934,7 @@ async function renderHome(force, seq) {
     // source still paints into its own host the moment it lands, so a slow
     // recommendation build cannot delay trending, and a slow TMDB call cannot
     // push the personalised rows to the top.
-    app.append(heroHost, askHost, curatedHost, persoHost);
+    app.append(heroHost, askHost, ...(blocks ? [blocks.node, persoHost] : [curatedHost, persoHost]));
   };
 
   let heroPainted = false;
@@ -975,7 +980,8 @@ async function renderHome(force, seq) {
           ? 'Choose who is watching to see suggestions made for them.'
           : 'Nothing watched yet. Watch something in Plex and suggestions made just for you appear here.'));
       }
-      stagger(persoHost, persoRows.map((row) => () => rowEl(row.title, row.items, ROW_NOTES[row.kind])));
+      if (blocks) blocks.personal(persoRows);
+      else stagger(persoHost, persoRows.map((row) => () => rowEl(row.title, row.items, ROW_NOTES[row.kind])));
       if (home?.picks === 'change') askHost.appendChild(changePicks(picker));
       if (persoRows.length) firstPaint();
       return persoRows;
@@ -991,7 +997,8 @@ async function renderHome(force, seq) {
       // The big pictures on top are personal too: the shared trending titles
       // are only used when this person has no rows of their own.
       homeReq.then((own) => { if (alive() && !own?.length) paintHero(curatedRows[0]?.items); });
-      stagger(curatedHost, curatedRows.map((row) => () => rowEl(row.title, row.items, false, false, row.brand)));
+      if (blocks) blocks.trending(curatedRows);
+      else stagger(curatedHost, curatedRows.map((row) => () => rowEl(row.title, row.items, false, false, row.brand)));
       if (curatedRows.length) firstPaint();
       return curatedRows;
     });
@@ -1299,7 +1306,24 @@ async function renderNew(force, seq) {
     renderChunk(0, 3);
   focusFirstCard();
 }
+// The Box Office tab. From a title's page: `list` ('weekend' | 'alltime') with that film marked.
+let boxTab = 'weekend', boxFind = null;
+function openBoxOffice(list, id) {
+  // The previous design has no "All time" there: it keeps the window.
+  if (classicTitlePage() && list === 'alltime') { openAllTime({ id }); return; }
+  boxTab = list; boxFind = id;
+  viewScroll.delete('boxoffice');
+  showView('boxoffice');
+}
 async function renderBoxOffice(force, seq) {
+  if (!classicTitlePage()) {
+    const find = boxFind; boxFind = null;
+    app.innerHTML = '';
+    const page = boxOffice(blockHelpers, { tab: boxTab, find, force, onTab: (t) => { boxTab = t; } });
+    app.appendChild(page.node);
+    if (!await page.start() && currentView === 'boxoffice' && (!seq || seq === currentViewSeq)) focusFirstCard();
+    return;
+  }
   const data = await api('/api/discover/boxoffice' + (force ? '?refresh=1' : ''));
   if (seq && seq !== currentViewSeq) return;
   if (currentView !== 'boxoffice') return;
@@ -1781,9 +1805,19 @@ const notInterested = {
     const hide = mine.no.has(`${media}:${id}`) || mine.seen.has(`${media}:${id}`);
     // The browser's own copy of Home still has it.
     clearApiCache('/api/discover/home'); clearApiCache('/api/discover/not-interested');
+    document.dispatchEvent(new CustomEvent('taste:changed', { detail: { media, id, hide } }));
     // Hidden, not removed, so pressing it again brings the poster back.
     document.querySelectorAll(`#homePerso .card[data-media="${media}"][data-id="${id}"]`).forEach((c) => { c.hidden = hide; c.style.display = hide ? 'none' : ''; });
   }
+};
+// What the blocks on Home (homeblocks.js) need from here.
+const blockHelpers = {
+  openDetail: (i) => openDetail(i), prefetchDetail: (i) => prefetchDetail(i), request: (i) => openRequestModal(i),
+  activate: (...a) => bindCardActivate(...a), rail: (n) => railWithArrows(n), sized: (u, s) => tmdbSized(u, s), logoTone: (i) => logoTone(i),
+  status: (media, id) => window.mediaStatusCache?.[titleKey(media, id)], loadStatuses: (l) => loadStatuses(l),
+  mark: (c, on, kind) => notInterested.set(c.media, c.id, on, kind),
+  forgetMarks: () => { notWanted = null; clearApiCache('/api/discover/home'); clearApiCache('/api/discover/not-interested'); },
+  calm: () => { try { return matchMedia('(prefers-reduced-motion: reduce)').matches; } catch { return false; } }
 };
 const titleHelpers = {
   notInterested,
@@ -1792,6 +1826,7 @@ const titleHelpers = {
   openDetail: (i) => openDetail(i),
   openAllTime: (from) => openAllTime(from),
   openStreaming: (media, key) => openStreaming(media, key),
+  openBoxOffice: (list, id) => openBoxOffice(list, id),
   tile: (m) => personTile(m),
   isAdmin: () => !!(bootstrapData && (bootstrapData.isAdmin || !bootstrapData.auth?.enabled)),
   normalize: (c, m) => normalize(c, m),
@@ -2702,7 +2737,7 @@ function errorState(title, detail, onRetry) {
     ])
   ]);
 }
-function focusFirstCard() { setTimeout(() => { const a = document.activeElement; if (a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || a.isContentEditable)) return; const first = document.querySelector('.hero-actions .btn, .card, .status-card, .seg button'); if (first) setFocus(first); }, 120); }
+function focusFirstCard() { setTimeout(() => { const a = document.activeElement; if (a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || a.isContentEditable)) return; const first = document.querySelector('.hero-actions .btn, .card, .hb-hit, .hb-card[tabindex], .status-card, .seg button'); if (first) setFocus(first); }, 120); }
 boot();
 
 

@@ -94,7 +94,7 @@ router.get('/bootstrap', (req, res) => {
     firstVisit: !!u && !u.actingAdmin && auth.isNew(u.username),
     health: { ok: true, app: c.app.name, configured: !!c.configured },
     isAdmin: u?.role === 'admin',
-    ui: { titlePage: c.app?.titlePage === 'classic' ? 'classic' : 'new' }
+    ui: { titlePage: c.app?.titlePage === 'classic' ? 'classic' : 'new', homePage: c.app?.homePage === 'rows' ? 'rows' : 'blocks' }
   });
 });
 

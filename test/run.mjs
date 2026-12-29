@@ -178,13 +178,10 @@ await test('retryAfter reports 0 while under the limit', () => {
 // auth.js reads config at import time, so point it at a scratch dir first.
 
 const nodeFs = await import('fs');
-const SCRATCH = nodeFs.mkdtempSync(
-  (await import('path')).join((await import('os')).tmpdir(), 'nickseer-test-')
-);
+const SCRATCH = (await import('./tmp.mjs')).makeTmp('nickseer-test-');
 // Point config at a scratch dir BEFORE config.js is first imported, so the
 // suite can never write to the real /config (which is the live NAS volume).
 process.env.CONFIG_DIR = SCRATCH;
-process.on('exit', () => { try { nodeFs.rmSync(SCRATCH, { recursive: true, force: true }); } catch {} });
 const { update } = await import('../server/config.js');
 const auth = (await import('../server/services/auth.js')).default;
 
@@ -1060,6 +1057,26 @@ await test('malformed tokens are rejected without throwing', () => {
   const row = (n, id) => `<tr><td class="a-text-right mojo-header-column mojo-truncate mojo-field-type-rank">${n}</td><td class="a-text-left mojo-field-type-title"><a class="a-link-normal" href="/title/${id}/?ref_=x">Film</a></td><td class="mojo-field-type-money">$2,000</td><td class="mojo-field-type-money">$500</td></tr>`;
   const page = (ids) => `<table class="a-bordered mojo-body-table"><tr><th>Rank</th></tr>${ids.map((id, i) => row(i + 1, id)).join('')}</table>`;
   const ids = Array.from({ length: 25 }, (_, i) => 'tt' + (1000 + i));
+  await test('weekend chart: last place, change and cinemas; a country with too few films gets the US list, named as such', async () => {
+    const td = (c, t) => `<td class="a-text-right mojo-field-type-${c}">${t}</td>`;
+    const film = (n, lw, pc, cin, gross = '$5,000,000') => `<tr>${td('rank', n)}${td('positive_integer', lw)}<td class="mojo-field-type-release mojo-cell-wide"><a href="#">Film ${n}</a></td>${td('money', gross)}${td('percent_delta', pc)}${td('positive_integer', cin)}${td('integer', '-')}${td('money', '$1')}${td('money', '$9,000,000')}${td('positive_integer', 3)}</tr>`;
+    const chart = (days, count) => `<h1>2026 Weekend 1</h1><h4 class="x">${days}</h4><table class="mojo-body-table">${Array.from({ length: count }, (_, i) => film(i + 1, i ? '-' : '4', i ? '-' : '+3,011.9%', i ? '-' : '1,230')).join('')}</table>`;
+    const read = bo.parseWeekend(chart('December 31-January 3, 2027', 2));
+    assert.equal(read.days, '31 December to 3 January'); assert.equal(bo.weekendDays('<h4>December 25-27, 2026</h4>'), '25 to 27 December'); assert.equal(bo.weekendDays('<h4>x</h4>'), null);
+    assert.deepEqual(read.items[0], { rank: 1, title: 'Film 1', weekendGross: 5e6, domesticTotal: 9e6, weeks: 3, lastRank: 4, change: 3011.9, cinemas: 1230 });
+    assert.deepEqual([read.items[1].lastRank, read.items[1].change, read.items[1].cinemas], [null, null, null]);
+    const saved = globalThis.fetch, find = tmdb.search; let few = 2; const asked = [];
+    tmdb.search = async () => ({ results: [] });
+    globalThis.fetch = async (u) => { asked.push(String(u).split('.com')[1]); const y25 = /2026W52/.test(u); return { ok: true, url: 'https://www.boxofficemojo.com/weekend/2027W01/', text: async () => (/area=GR/.test(u) ? chart('January 1-3, 2027', y25 ? few : 1) : chart('January 1-3, 2027', 10)) }; };
+    try {
+      update({ boxoffice: { source: 'bom', area: 'GR' } });
+      let r = await bo.topWeekend(); assert.deepEqual([r.area, r.asked, r.items.length], ['', 'GR', 10]);
+      assert.deepEqual(asked, ['/weekend/chart/', '/weekend/2027W01/?area=GR', '/weekend/2026W52/?area=GR']);
+      few = 6; r = await bo.topWeekend(); assert.deepEqual([r.area, r.items.length], ['GR', 6]);
+      update({ boxoffice: { source: 'bom', area: '' } }); asked.length = 0; r = await bo.topWeekend(); assert.deepEqual([r.area, asked.length], ['', 1]);
+      const v = bo.weekendView({ items: [{ ...r.items[0], domesticTotal: 9e6, domesticTotalText: '$9.0M', worldwideTotal: 1e6, worldwideTotalText: '$1.0M' }] })[0]; assert.deepEqual([v.total, v.totalKind], ['$9.0M', 'domestic']);
+    } finally { globalThis.fetch = saved; tmdb.search = find; }
+  });
   await test('all-time rank: reads the top 20 in order; a changed page gives nothing', () => {
     assert.deepEqual(bo.parseAllTime(page(ids)).map((f) => f.imdbId), ids.slice(0, 20));
     assert.deepEqual(bo.parseAllTime(page(ids))[0], { imdbId: 'tt1000', title: 'Film', gross: 2000, domestic: 500 });
@@ -1656,6 +1673,44 @@ await test('malformed tokens are rejected without throwing', () => {
       const r = await F.together(['ann', 'bob'], { media: 'movie' });
       assert.deepEqual(r.items.map((i) => i.id).sort(), [5, 6]); assert.ok(!/secret|ann|bob/.test(JSON.stringify(r)));
     } finally { engine.tasteOf = keep.t; st.notInterested = keep.n; st.seenElsewhere = keep.s; for (const k of ['recommendations', 'discover', 'brief']) tmdb[k] = keep[k]; cache.clear(); }
+  });
+}
+
+// --- Home as blocks: Yes or no --------------------------------------
+
+{
+  const H = await import('../server/recommend/home.js'), S = await import('../server/services/tastestore.js');
+  await test('new and coming titles: only ones that fit, no score from nobody, about one in five', async () => {
+    const E = await import('../server/recommend/engine.js'), now = Date.parse('2026-12-29'), on = (d) => new Date(now + d * 864e5).toISOString().slice(0, 10);
+    const t = (id, days, more = {}) => ({ media: 'movie', id, title: 'N' + id, release_date: on(days), poster_path: '/p', backdrop_path: '/b', overview: 'x', genre_ids: [80, 53], original_language: 'en', vote_count: 0, vote_average: 0, _known: 0.5, ...more });
+    assert.deepEqual([t(1, 30), t(1, -30), t(1, -61), {}].map((c) => E.ageOf(c, now)), ['coming', 'new', '', '']);
+    const taste = E.tasteFilter([{ weight: 1, genre_ids: [80, 53] }]), rated = { vote_count: 90, vote_average: 7.5 };
+    const pool = [t(1, 30), t(2, -10, rated), t(3, -10), t(4, 30, { genre_ids: [10749] }), t(5, 30, { genre_ids: [16, 80] }), t(6, 30, { original_language: 'zh' }), t(7, -200, rated), t(8, 30, { poster_path: null }), t(9, 30, { original_language: 'zh' })];
+    const got = E.freshFor(pool, taste, { now, near: new Map([['movie:9', ['Heat', undefined]]]) });
+    assert.deepEqual(got.map((c) => c.id).sort(), [1, 2, 9]); assert.deepEqual(got.find((c) => c.id === 9)._from, ['Heat']); assert.match(got.find((c) => c.id === 1)._why, /^Coming soon, in the genres/);
+    const old = Array.from({ length: 20 }, (_, i) => t(100 + i, -900)), extra = [t(11, 9, { _age: 'coming' }), t(12, 9, { _age: 'coming' }), t(13, -9, { _age: 'new' }), t(14, -9, { _age: 'new' })];
+    const row = E.weave(old, extra); assert.equal(row.length, 20); assert.equal(new Set(row.map((c) => c.id)).size, 20); assert.deepEqual(row.map((c, i) => (c.id < 100 ? i : -1)).filter((i) => i >= 0), [8, 13, 18], 'never in the slideshow');
+    assert.deepEqual([8, 13, 18].map((i) => row[i]._age), ['coming', 'new', 'coming']); assert.equal(E.weave(old.slice(0, 5), extra).length, 5); assert.deepEqual(E.weave(old, []), old);
+  });
+  await test('yes or no: an answer is kept, can be taken back, and only for today\'s cards of that person', () => {
+    const cards = [{ media: 'movie', id: 11 }, { media: 'tv', id: 12 }, { media: 'movie', id: 13 }]; S.setDeck('dora', 500, cards);
+    S.answer('dora', 'movie', 11, 'want', 500); S.answer('dora', 'tv', 12, 'no', 500); S.answer('dora', 'movie', 13, 'seen', 500);
+    assert.deepEqual(S.wants('DORA').map((w) => w.id), [11]); assert.ok(S.notInterested('dora').has('tv:12') && S.seenElsewhere('dora').has('movie:13')); assert.equal(S.wants('eve').length, 0);
+    S.answer('dora', 'tv', 12, '', 500); assert.equal(S.notInterested('dora').size, 0);
+    S.answer('dora', 'movie', 11, 'no', 500); assert.equal(S.wants('dora').length, 0); assert.ok(S.notInterested('dora').has('movie:11'), 'a changed answer moves');
+    assert.throws(() => S.answer('dora', 'movie', 99, 'want', 500)); assert.throws(() => S.answer('dora', 'movie', 11, 'constructor', 500)); assert.throws(() => S.answer('dora', 'movie', 13, 'want', 501), 'yesterday'); assert.throws(() => S.answer('eve', 'movie', 11, 'want', 500));
+    S.forget('dora'); assert.equal(S.deck('dora', 500), null);
+  });
+  await test('yes or no: the same ten all day, nothing already answered or shown, none for nobody', async () => {
+    const tmdb = (await import('../server/services/tmdb.js')).default, keep = tmdb.brief; tmdb.brief = async (m, id) => ({ id, title: 'T' + id, genres: [], runtime: 90 }); cache.clear();
+    const c = (id) => ({ media: 'movie', id, title: 'T' + id, poster: '/p.jpg' }), row = (kind, from, n) => ({ kind, items: Array.from({ length: n }, (_, i) => c(from + i)) });
+    try {
+      assert.equal(await H.deck('finn', { reason: 'nobody', rows: [] }, 700), null); assert.equal(await H.deck('finn', { rows: [row('trending', 1, 2)] }, 700), null, 'two are too few');
+      S.setNotInterested('finn', 'movie', 101, true);
+      const d = await H.deck('finn', { rows: [row('trending', 100, 6), row('picked', 200, 20)] }, 700), ids = d.cards.map((x) => x.id);
+      assert.equal(ids.length, 10); assert.ok(!ids.includes(101)); assert.ok(!ids.some((i) => i >= 200 && i < 212), 'what Home shows is left out');
+      assert.deepEqual((await H.deck('finn', { rows: [row('trending', 900, 12)] }, 700)).cards.map((x) => x.id), ids); assert.notDeepEqual((await H.deck('finn', { rows: [row('trending', 900, 12)] }, 701)).cards.map((x) => x.id), ids);
+    } finally { tmdb.brief = keep; S.forget('finn'); cache.clear(); }
   });
 }
 
