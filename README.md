@@ -29,6 +29,16 @@ A modern, self-hosted discovery hub and request manager for **Plex** & **Jellyfi
 </p>
 
 <p align="center">
+  <img src="docs/screenshots/library.jpg" alt="Library page with Breaking Bad open: size, quality, plays, the four people who watched it and its seasons" width="800" /><br />
+  <sub>Library: what you have, how much space it takes, and who watched it.</sub>
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/your-year.jpg" alt="Your year page: about 20 days of watching, a bar for each month and the series with the most time" width="800" /><br />
+  <sub>Your year: your own watching in days, month by month.</sub>
+</p>
+
+<p align="center">
   <img src="docs/screenshots/phones.jpg" alt="Three phones showing the NickSeer home page, a movie page and the Top 20 window" width="800" /><br />
   <sub>On the phone: install it like an app.</sub>
 </p>
