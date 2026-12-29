@@ -57,6 +57,7 @@ export function isAdminPath(p) {
   if (p.startsWith('/api/settings') && p !== '/api/settings/status') return true;
   if (p.startsWith('/api/health-detail')) return true;
   if (p.startsWith('/api/discover/live')) return true;
+  if (p.startsWith('/api/library')) return true;
   if (p.startsWith('/api/auth/users')) return true;
   if (p === '/api/status/plex/sync') return true;   // full Plex scan (S18)
   return ['/api/auth/enable', '/api/auth/approvals', '/api/auth/plex/import', '/api/auth/plex/enable'].includes(p);

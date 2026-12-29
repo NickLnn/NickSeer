@@ -33,7 +33,7 @@ const configured = (s) => !!(s?.url && (s.apikey || s.token));
 // watched ..." rows made from what other people had watched.
 // Throws when every configured source is down, so that an outage is never
 // mistaken for "has not watched anything".
-function personOf(userId) {
+export function personOf(userId) {
   const name = String(userId || '').trim(), lower = name.toLowerCase();
   const account = name ? (load().auth?.users || []).find((u) => String(u.username).toLowerCase() === lower || (u.plexId != null && String(u.plexId) === name)) : null;
   // The Plex number is certain; names can be changed or shared.
@@ -248,7 +248,7 @@ export async function resolveTitle(t, byKey = new Map()) {
 }
 
 // The title itself, in the shape TMDB's lists have.
-const briefOf = (media, id) => cached(`brief:${media}:${id}`, 7 * TTL_DAY, async () => {
+export const briefOf = (media, id) => cached(`brief:${media}:${id}`, 7 * TTL_DAY, async () => {
   const d = await tmdb.brief(media, id);
   const keep = {};
   for (const k of ['title', 'name', 'original_title', 'original_name', 'release_date', 'first_air_date', 'poster_path', 'backdrop_path', 'overview', 'vote_average', 'vote_count', 'original_language']) if (d[k] != null) keep[k] = d[k];

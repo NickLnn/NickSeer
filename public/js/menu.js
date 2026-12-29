@@ -2,7 +2,7 @@ import { ICON } from './logos.js';
 import { escHTML } from './util.js';
 import { plexOAuthFlow } from './login-enhance.js';
 import { pushStatus, enablePush, disablePush } from './push-client.js';
-import { toast } from './util.js';
+import { toast, api } from './util.js';
 import { passkeySupported, passkeyLabel, passkeyRegister, passkeyCount, passkeyRemoveAll } from './passkey-client.js';
 // menu.js — profile dropdown on the top-bar avatar.
 // Always shows: current user, Switch profile, Settings, "Sign in with Plex"
@@ -57,6 +57,8 @@ async function build() {
   const render = async () => {
     const [st, me, push] = await Promise.all([authStatus(), whoami(), pushStatus()]);
     const pkCount = (me && !me.actingAdmin && passkeySupported()) ? await passkeyCount() : -1;
+    // Your year and the new-episode messages belong to one real account.
+    const own = me && !me.actingAdmin ? await api('/api/mine/choices', { force: true }).catch(() => null) : null;
     const pushLabel = { on: 'Notifications: On', off: 'Turn on notifications', denied: 'Notifications blocked', 'needs-install': 'Notifications (install app first)' }[push];
     const prof = getProfile();
     const displayName = (me && me.username) || (prof && prof.name) || 'Guest';
@@ -71,8 +73,10 @@ async function build() {
       <div class="pm-head"><div class="pm-av">${escHTML(initials(displayName))}</div><div><div class="pm-name">${escHTML(displayName)}</div><div class="pm-sub">${sub}</div></div></div>
       ${me && me.actingAdmin ? `<button class="pm-item plex" data-nav data-act="back" data-admin="${escHTML(me.actingAdmin)}"><span class="pm-ic">↩</span> Back to ${escHTML(me.actingAdmin)}</button>` : ''}
       ${(!st.enabled || !me || me.role === 'admin') ? `<button class="pm-item" data-nav data-act="switch"><span class="pm-ic">${ICON.users}</span> Switch profile</button>` : ''}
+      ${own?.signedIn ? `<button class="pm-item" data-nav data-act="year"><span class="pm-ic"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg></span> Your year</button>` : ''}
       <button class="pm-item" data-nav data-act="settings"><span class="pm-ic">${ICON.settings}</span> Settings</button>
       ${pushLabel && !(me && me.actingAdmin) ? `<button class="pm-item" data-nav data-act="push" data-push="${push}"><span class="pm-ic">${ICON.bell}</span> ${pushLabel}</button>` : ''}
+      ${own?.signedIn && push === 'on' ? `<button class="pm-item" data-nav data-act="episodes" data-on="${own.episodes ? 1 : ''}"><span class="pm-ic">${ICON.clock}</span> New episodes: ${own.episodes ? 'On' : 'Off'}</button>` : ''}
       ${pkCount >= 0 ? `<button class="pm-item" data-nav data-act="passkey" data-count="${pkCount}"><span class="pm-ic">${ICON.key}</span> ${pkCount ? `${passkeyLabel()} sign-in: On` : `Set up ${passkeyLabel()} sign-in`}</button>` : ''}
       ${st.plexLogin ? '<button class="pm-item plex" data-nav data-act="plex"><span class="pm-ic">◐</span> Sign in with Plex</button>' : ''}
       <button class="pm-item danger" data-nav data-act="logout"><span class="pm-ic">${ICON.logout}</span> Log out</button>`;
@@ -103,6 +107,13 @@ function act(kind, btn) {
   }
   else if (kind === 'plex') {
     startPlexLogin();
+  }
+  else if (kind === 'year') { location.hash = '#year'; }
+  else if (kind === 'episodes') {
+    const on = !btn?.dataset.on;
+    api('/api/mine/choices', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'episodes', on }) })
+      .then((r) => toast(r.error || (on ? 'You get a message when a series you watch has a new episode' : 'No more messages about new episodes'), r.error ? 'bad' : 'ok'))
+      .catch(() => toast('Could not save it, try again', 'bad'));
   }
   else if (kind === 'push') {
     togglePush(btn && btn.dataset.push);

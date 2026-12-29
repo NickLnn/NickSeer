@@ -1506,6 +1506,159 @@ await test('malformed tokens are rejected without throwing', () => {
   } finally { globalThis.fetch = realFetch; cfg.save(before); cache.clear(); }
 }
 
+// --- Library page, reports, choices, new episodes, Your year ------------------
+
+{
+  const L = await import('../server/services/libstats.js');
+  const now = 1.8e9, day = 86400, GB = 1e9;
+  const file = (key, title, x = {}) => ({ key, title, year: 2020, section: 'Movies', genres: ['Drama'], addedAt: now - 800 * day, marked: 0, markedAt: 0, minutes: 100, size: 10 * GB, spare: 0, versions: 1, res: '1080', codec: 'h264', bitrate: 9000, ...x });
+  const play = (from, key, title, at, x = {}) => ({ from, ep: false, key, showKey: '', title, show: '', year: 2020, season: 0, episode: 0, who: '7', name: 'ann', seconds: from === 'plex' ? 0 : 6000, percent: 100, done: true, at, ...x });
+  await test('library: one evening in both histories is one play, also after the file got a new number', () => {
+    const t = [play('tautulli', '1', 'Heat', now - 100 * day)];
+    assert.equal(L.mergePlays(t, [play('plex', '1', 'Heat', now - 100 * day + 5400)]).length, 1);
+    assert.equal(L.mergePlays(t, [play('plex', '', 'Heat', now - 100 * day + 5400)]).length, 1, 'no number in Plex');
+    assert.equal(L.mergePlays(t, [play('plex', '99', 'Heat', now - 100 * day + 5400)]).length, 1, 'another number');
+    assert.equal(L.mergePlays(t, [play('plex', '1', 'Heat', now - 300 * day)]).length, 2, 'another evening counts');
+  });
+  await test('library: a season ticked off by hand counts as seen, not as hours', () => {
+    const eps = [1, 2, 3, 4].map((e) => play('plex', 'e' + e, 'Ep' + e, now - 50 * day + e, { ep: true, show: 'Lost', showKey: 's', season: 1, episode: e }));
+    assert.ok(L.tickedOff(eps).every((p) => p.ticked)); assert.ok(!L.tickedOff(eps.slice(0, 2)).some((p) => p.ticked));
+    const lib = L.build({ sections: [], movies: [], shows: [{ key: 's', title: 'Lost', year: 2004, section: 'TV', genres: [] }], episodes: eps.map((p, i) => file(p.key, p.title, { showKey: 's', season: 1, episode: i + 1 })) }, L.mergePlays([], eps), now);
+    const s = lib.items[0]; assert.equal(s.seconds, 0); assert.equal(s.watchedEpisodes, 4); assert.equal(s.byMark, true); assert.equal(L.query(lib, { show: 'never' }, now).n, 0);
+  });
+  const movies = [file('1', 'Heat'), file('2', 'Dune', { size: 50 * GB, spare: 8 * GB, versions: 2, res: '4k', codec: 'hevc' }), file('3', 'Fresh', { addedAt: now - 5 * day }), file('4', 'Half'), file('5', 'Marked', { marked: 1, markedAt: now - 20 * day })];
+  const lib = L.build({ sections: [], movies, shows: [], episodes: [] }, [
+    play('tautulli', '777', 'Heat', now - 500 * day), play('tautulli', '4', 'Half', now - 30 * day, { percent: 40, done: false, seconds: 2400 }), play('tautulli', '2', 'Dune', now - 9 * day, { percent: 3, done: false, seconds: 60 })
+  ], now);
+  const names = (q) => L.query(lib, q, now).items.map((i) => i.title).sort();
+  await test('library: never, started, watched and untouched are told apart', () => {
+    assert.deepEqual(names({ show: 'never' }), ['Dune', 'Fresh'], 'opened by accident is not watched; a replaced file keeps its plays by name');
+    assert.deepEqual(names({ show: 'started' }), ['Half']); assert.deepEqual(names({ show: 'watched' }), ['Heat', 'Marked']);
+    assert.deepEqual(names({ show: 'idle', months: 12 }), ['Dune', 'Heat'], 'new files and recent plays are not idle');
+    assert.deepEqual(names({ show: 'idle', months: 24 }), ['Dune']); assert.deepEqual(names({ show: 'versions' }), ['Dune']); assert.deepEqual(names({ res: '4K' }), ['Dune']); assert.deepEqual(names({ q: 'hea' }), ['Heat']);
+    assert.equal(L.query(lib, { sort: 'size' }, now).items[0].title, 'Dune');
+  });
+  await test('library: the totals add up and no file name leaves the server', () => {
+    const o = L.overview(lib, now);
+    assert.equal(o.all.size, 90 * GB); assert.equal(o.versions.size, 8 * GB); assert.equal(o.growth.at(-1).total, 90 * GB); assert.equal(o.growth.length, 24);
+    assert.equal(o.quality.reduce((a, q) => a + q.size, 0), 90 * GB); assert.ok(!/"file"|\.mkv|\/volume/.test(JSON.stringify([o, L.query(lib, {}, now)])));
+    assert.ok(!JSON.stringify(L.query(lib, {}, now)).includes('ann'), 'counts, not names');
+  });
+  await test('library: who watched a title, each with their own part; a mark is the owner\'s; no numbers or addresses besides', () => {
+    const e = (who, episode, x = {}) => play('tautulli', 'e' + episode, 'Ep' + episode, now - (20 - episode) * day, { ep: true, show: 'Lost', showKey: 's', season: 1, episode, who, seconds: 3000, ...x });
+    const l = L.build({ sections: [], movies: [file('1', 'Heat', { marked: 1, markedAt: now - 9 * day }), file('3', 'Alone')], shows: [{ key: 's', title: 'Lost', year: 2004, section: 'TV', genres: [] }], episodes: [1, 2, 3].map((n) => file('e' + n, 'Ep' + n, { showKey: 's', season: 1, episode: n })) },
+      [e('7', 1), e('7', 1), e('7', 2), e('8', 1), e('8', 3, { done: false, percent: 40 }), e('9', 1, { done: false, percent: 2 })], now, '5');
+    const [heat, alone, lost] = ['Heat', 'Alone', 'Lost'].map((t) => l.items.find((i) => i.title === t));
+    assert.deepEqual(lost.watchers.map((w) => [w.who, w.episodes, w.plays, w.seconds]), [['7', 2, 3, 9000], ['8', 1, 2, 6000]], 'opened by accident does not count'); assert.equal(lost.people, 2);
+    assert.deepEqual(heat.watchers.map((w) => [w.who, w.plays, w.episodes]), [['5', 0, 1]]); assert.equal(alone.watchers.length, 0);
+    const out = L.named(lost.watchers, new Map([['7', { name: 'ann', thumb: 'https://plex.tv/a' }]]));
+    assert.deepEqual(out.map((p) => [p.name, p.thumb]), [['ann', 'https://plex.tv/a'], ['Someone', '']]); assert.ok(!('who' in out[0]));
+  });
+  await test('library: duplicates come with every file and its place, only in that list, and Radarr\'s own file is marked', async () => {
+    const arr = (await import('../server/services/arr.js')).default, keep = [arr.radarrFiles, arr.sonarrFiles];
+    const two = (d) => [['4k', 50 * GB, 'a'], ['1080', 8 * GB, 'b']].map(([res, size, n]) => ({ res, codec: 'hevc', bitrate: 9000, size, paths: ['/volume1/' + d + '/' + n + '.mkv'] }));
+    const l = L.build({ sections: [], movies: [file('2', 'Dune', { size: 58 * GB, spare: 8 * GB, versions: 2, copies: two('Movies') }), file('1', 'Heat')], shows: [{ key: 's', title: 'Lost', year: 2004, section: 'TV', genres: [] }],
+      episodes: [file('e1', 'A', { showKey: 's', season: 1, episode: 2, versions: 2, spare: 8 * GB, copies: two('TV') }), file('e2', 'B', { showKey: 's', season: 1, episode: 3 })] }, [], now);
+    const d = L.query(l, { show: 'versions', sort: 'title' }, now); assert.deepEqual(d.items.map((i) => i.title), ['Dune', 'Lost']); assert.equal(d.spare, 16 * GB);
+    assert.deepEqual(d.items[0].doubles[0].copies.map((c) => [c.res, c.paths[0]]), [['4K', '/volume1/Movies/a.mkv'], ['1080p', '/volume1/Movies/b.mkv']]);
+    assert.deepEqual(d.items[1].doubles.map((x) => [x.season, x.episode, x.copies.length]), [[1, 2, 2]]);
+    assert.ok(!/volume1/.test(JSON.stringify([L.query(l, {}, now), L.overview(l, now)])), 'no paths anywhere else');
+    try {
+      arr.radarrFiles = async () => ['b.mkv|' + 8 * GB]; assert.deepEqual((await L.withOwner(d.items[0])).doubles[0].copies.map((c) => c.managed), [undefined, 'Radarr']);
+      arr.radarrFiles = async () => ['a.mkv|' + 50 * GB, 'b.mkv|' + 8 * GB]; assert.ok(!(await L.withOwner(d.items[0])).doubles[0].copies.some((c) => c.managed), 'no guess when two fit');
+      arr.sonarrFiles = async () => { throw new Error('off'); }; assert.ok(!(await L.withOwner(d.items[1])).doubles[0].copies.some((c) => c.managed));
+    } finally { [arr.radarrFiles, arr.sonarrFiles] = keep; }
+  });
+  await test('library: only an admin gets there', async () => {
+    const { isAdminPath } = await import('../server/lib/guard.js'), fsx = await import('node:fs');
+    assert.ok(isAdminPath('/api/library/overview')); assert.ok(!isAdminPath('/api/mine/problems'));
+    assert.match(fsx.readFileSync(new URL('../server/index.js', import.meta.url), 'utf8'), /startsWith\('\/api\/library'\) && u\.role !== 'admin'\) return res\.status\(403\)/);
+  });
+
+  const E = await import('../server/services/episodes.js');
+  const ep = (season, episode, at, x = {}) => ({ ep: true, showKey: 's', show: 'Lost', season, episode, at, done: true, percent: 100, ...x });
+  const fresh = (season, episode) => ({ showKey: 's', show: 'Lost', season, episode });
+  await test('new episodes: only for a series this person really watches', () => {
+    const plays = [ep(2, 1, now - 20 * day), ep(2, 2, now - 10 * day)];
+    assert.equal(E.wanted([fresh(2, 3)], plays, now).length, 1); assert.equal(E.wanted([fresh(3, 1)], plays, now).length, 1, 'the next season');
+    assert.equal(E.wanted([fresh(2, 2)], plays, now).length, 0, 'seen'); assert.equal(E.wanted([fresh(1, 5)], plays, now).length, 0, 'an old one'); assert.equal(E.wanted([fresh(9, 1)], plays, now).length, 0, 'far ahead');
+    assert.equal(E.wanted([fresh(2, 3)], plays.slice(1), now).length, 0, 'one episode is a try'); assert.equal(E.wanted([fresh(2, 3)], plays.map((p) => ({ ...p, at: now - 900 * day })), now).length, 0, 'stopped years ago');
+    assert.equal(E.wanted([fresh(2, 3)], plays.map((p) => ({ ...p, ticked: true })), now).length, 0); assert.equal(E.wanted([fresh(2, 3)], [], now).length, 0);
+    assert.equal(E.messageOf('Lost', [fresh(2, 3)]).body, 'Season 2, episode 3 is ready to watch'); assert.equal(E.messageOf('Lost', [fresh(2, 4), fresh(2, 3)]).body, '2 new episodes of season 2 are ready to watch');
+    assert.ok(E.quiet(new Date(2026, 0, 1, 3))); assert.ok(!E.quiet(new Date(2026, 0, 1, 12)));
+  });
+  await test('new episodes: no message the first time, one per series after, none twice, none to people who said no', async () => {
+    const plex = (await import('../server/services/plex.js')).default, push = (await import('../server/services/push.js')).default, auth = (await import('../server/services/auth.js')).default, taut = (await import('../server/services/tautulli.js')).default, cfg = await import('../server/config.js');
+    const C = (await import('../server/services/choices.js')).default, keep = { ne: plex.newEpisodes, lm: plex.libraryMap, pl: plex.plays, ai: plex.accountIdFor, st: push.sendTo, cf: push.countFor, lu: auth.listUsers }, before = structuredClone(cfg.load());
+    const sent = []; let list = [];
+    try {
+      const c = structuredClone(before); c.services.plex = { ...c.services.plex, url: 'http://plex.test', token: 'x' }; c.services.tautulli = { url: '', apikey: '' }; c.auth = { ...c.auth, users: [] }; cfg.save(c);
+      const t0 = Date.now() / 1000;
+      Object.assign(plex, { newEpisodes: async (since) => list.filter((e) => e.addedAt > since), libraryMap: async () => ({ 'tv:44': { ratingKey: 's' } }), accountIdFor: async () => 7, plays: async () => [ep(1, 1, t0 - 9 * day, { from: 'plex', who: '7' }), ep(1, 2, t0 - 8 * day, { from: 'plex', who: '7' })] });
+      Object.assign(push, { sendTo: async (to, m) => { sent.push([to[0], m]); return {}; }, countFor: () => 1 }); auth.listUsers = () => [{ username: 'ann' }, { username: 'bob' }]; C.set('bob', 'episodes', false);
+      assert.equal((await E.check({ now: t0, force: true })).first, true);
+      list = [3, 4].map((n) => ({ ...fresh(1, n), key: 'k' + n, addedAt: t0 + 60 }));
+      assert.equal((await E.check({ now: t0 + 100, force: true })).messages, 0, 'waits for the rest of the season');
+      await E.check({ now: t0 + 900, force: true });
+      assert.deepEqual(sent.map((x) => [x[0], x[1].title, x[1].url]), [['ann', 'Lost', '/?open=tv:44']]);
+      list.push({ ...fresh(1, 4), key: 'k4b', addedAt: t0 + 1200 }); await E.check({ now: t0 + 2000, force: true }); assert.equal(sent.length, 1, 'a better copy is not a new episode');
+    } finally { Object.assign(plex, { newEpisodes: keep.ne, libraryMap: keep.lm, plays: keep.pl, accountIdFor: keep.ai }); Object.assign(push, { sendTo: keep.st, countFor: keep.cf }); auth.listUsers = keep.lu; cfg.save(before); }
+  });
+
+  const Y = await import('../server/recommend/year.js');
+  await test('your year: only that year, with real minutes, no accidents and no ticked seasons', () => {
+    const at = (m, d) => new Date(2026, m, d, 20).getTime() / 1000;
+    const l = [play('tautulli', '1', 'Heat', at(0, 5)), play('tautulli', '1', 'Heat', new Date(2025, 5, 5).getTime() / 1000), play('plex', '2', 'Dune', at(2, 1)), play('tautulli', '3', 'No', at(2, 2), { percent: 4, done: false }), play('plex', '4', 'Tick', at(3, 1), { ticked: true }), { ...ep(1, 1, at(0, 5)), title: 'x', seconds: 3000 }];
+    const s = Y.sums(l, 2026, () => 150);
+    assert.equal(s.seconds, 6000 + 9000 + 3000); assert.equal(s.guessed, true); assert.equal(s.films, 2); assert.equal(s.series, 1); assert.equal(s.episodes, 1); assert.equal(s.days, 2); assert.equal(s.busiest.seconds, 9000); assert.equal(s.months[0], 9000);
+    assert.deepEqual(Y.yearsIn(l), [2026, 2025]);
+  });
+
+  const Pr = (await import('../server/services/problems.js')).default, Ch = (await import('../server/services/choices.js')).default;
+  await test('reports: sent once, answered once, taken back only by the sender, nameless when the account is gone', () => {
+    const base = { media: 'tv', id: 5, title: 'Lost', kind: 'sound', season: 1, episode: 2 };
+    const p = Pr.report('ann', base).problem; assert.equal(Pr.report('ANN', base).again, true); assert.equal(Pr.of('ann').length, 1); assert.equal(Pr.of('').length, 0);
+    assert.equal(Pr.label(p), 'Lost (season 1, episode 2)');
+    assert.throws(() => Pr.report('ann', { ...base, kind: 'constructor' })); assert.throws(() => Pr.report('ann', { ...base, id: '5/../1' })); assert.throws(() => Pr.report('ann', { ...base, kind: 'other', note: ' ' }));
+    assert.throws(() => Pr.withdraw(p.id, 'bob')); assert.equal(Pr.close(p.id, 'boss', { status: 'fixed', reply: 'ok' }).problem.reply, 'ok'); assert.equal(Pr.close(p.id, 'boss', { status: 'wontfix' }).already, true);
+    Pr.forget('ann'); assert.equal(Pr.of('ann').length, 0); assert.equal(Pr.all().length, 1);
+  });
+  await test('watch together: off until someone says yes, and a new account does not inherit it', () => {
+    assert.equal(Ch.get('zed').together, false); Ch.set('zed', 'together', true); assert.equal(Ch.get('ZED').together, true); Ch.forget('zed'); assert.equal(Ch.get('zed').together, false);
+    assert.throws(() => Ch.set('', 'together', true)); assert.throws(() => Ch.set('zed', 'role', true)); assert.equal(Ch.get('constructor').together, false);
+  });
+  await test('watch together over HTTP: nobody who did not join, nothing about one person, closed while viewing as someone', async () => {
+    const express = (await import('../server/mini.js')).default, mine = (await import('../server/routes/mine.js')).default, finder = (await import('../server/recommend/finder.js')).default, auth = (await import('../server/services/auth.js')).default;
+    const keep = [finder.together, auth.listUsers]; let user = { username: 'ann', role: 'admin' }, asked = null;
+    const a = express(); a.use(express.json()); a.use((req, res, next) => { req.user = user; next(); }); a.use('/api/mine', mine);
+    const srv = a.listen(0); await new Promise((r) => setTimeout(r, 50));
+    const at = `http://127.0.0.1:${srv.address().port}/api/mine`, post = (p, b) => fetch(at + p, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }).then(async (r) => ({ code: r.status, ...(await r.json()) }));
+    try {
+      finder.together = async (u) => { asked = u; return { items: [] }; }; auth.listUsers = () => ['ann', 'bob', 'cat'].map((username) => ({ username, role: 'user' }));
+      assert.equal((await post('/together', { with: ['bob'] })).error, 'Join first.');
+      Ch.set('ann', 'together', true); Ch.set('bob', 'together', true);
+      assert.deepEqual((await fetch(at + '/together').then((r) => r.json())).people.map((p) => p.name), ['bob']);
+      assert.equal((await post('/together', { with: ['bob', 'cat'] })).gone, true); assert.equal(asked, null, 'also an admin cannot pick someone who did not join');
+      await post('/together', { with: ['bob'] }); assert.deepEqual(asked, ['ann', 'bob']);
+      user = { username: 'bob', role: 'user', actingAdmin: 'ann' };
+      for (const p of ['/together', '/year']) assert.equal((await fetch(at + p)).status, 403, p);
+      assert.equal((await post('/choices', { name: 'together', on: false })).code, 403); assert.equal(Ch.get('bob').together, true);
+    } finally { [finder.together, auth.listUsers] = keep; Ch.forget('ann'); Ch.forget('bob'); srv.close(); }
+  });
+  await test('watch together: a title one of them saw or refused is never offered', async () => {
+    const F = (await import('../server/recommend/finder.js')).default, engine = (await import('../server/recommend/engine.js')).default, tmdb = (await import('../server/services/tmdb.js')).default, st = (await import('../server/services/tastestore.js')).default;
+    const film = (id) => ({ id, title: 'F' + id, release_date: '2020-01-01', genre_ids: [18], vote_count: 5000, vote_average: 8, poster_path: '/p.jpg' });
+    const keep = { t: engine.tasteOf, n: st.notInterested, s: st.seenElsewhere, ...tmdb }; cache.clear();
+    try {
+      engine.tasteOf = async (u) => ({ items: [], titles: [], map: {}, marks: null, seeds: [{ media: 'movie', id: u === 'ann' ? 100 : 200, title: 'secret-' + u, weight: 1, genre_ids: [18] }], seen: { has: (c) => c.id === (u === 'ann' ? 1 : 2) } });
+      st.notInterested = (u) => new Set(u === 'ann' ? [] : ['movie:3']); st.seenElsewhere = (u) => new Set(u === 'ann' ? ['movie:4'] : []);
+      Object.assign(tmdb, { recommendations: async () => ({ results: [1, 2, 3, 4, 5].map(film) }), discover: async () => ({ results: [6].map(film) }), brief: async (m, id) => ({ ...film(id), genres: [{ id: 18, name: 'Drama' }], runtime: 100 }) });
+      const r = await F.together(['ann', 'bob'], { media: 'movie' });
+      assert.deepEqual(r.items.map((i) => i.id).sort(), [5, 6]); assert.ok(!/secret|ann|bob/.test(JSON.stringify(r)));
+    } finally { engine.tasteOf = keep.t; st.notInterested = keep.n; st.seenElsewhere = keep.s; for (const k of ['recommendations', 'discover', 'brief']) tmdb[k] = keep[k]; cache.clear(); }
+  });
+}
+
 // --- fonts come from NickSeer itself ------------------------------------------
 
 await test('the page asks no other server for its fonts, and every font file is here', async () => {

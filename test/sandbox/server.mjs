@@ -29,6 +29,7 @@ import { serviceRows, titleRanks } from '../../server/services/streamcharts.js';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { makeSandboxLibrary } from './library.mjs';
 
 // As long as real ones get (the server cuts them at 60 characters).
 const AI_REASONS = ['Gritty crime saga with intense drama', 'Slow-burn mystery, like Severance', 'Because you finished Dune', 'Extraordinarily atmospheric psychological thriller, brooding'];
@@ -165,6 +166,7 @@ for (let r = 0; r < ROWS && USE_FIXTURES; r++) {
 }
 
 const allItems = rows.flatMap((r) => r.items);
+const sbLibrary = makeSandboxLibrary([...new Map(allItems.map((i) => [`${i.media}:${i.id}`, i])).values()]);
 
 function poster(id) {
   const it = byId.get(String(id));
@@ -472,6 +474,7 @@ function sbApi(pathname, url, body, req) {
   if (pathname === '/api/sandbox/deploy') { sbDeploy.n++; return { deploy: sbDeploy.n }; }
   if (pathname === '/api/sandbox/moprobe') { sbMoProbe.on = url.searchParams.get('on') === '1'; return { on: sbMoProbe.on }; }
   if (pathname === '/api/sandbox/seen') return sbSeen;
+  if (/^\/api\/(library|mine)\//.test(pathname)) return sbLibrary(pathname, url, body) || { error: 'not found' };
   // Audit S4: what the browser marks its own requests as (Sec-Fetch-Site).
   if (pathname === '/api/sandbox/echo') return { method: req?.method, site: req?.headers?.['sec-fetch-site'] || null };
   if (pathname === '/api/discover/media-status') sbSeen.statusAuth.push(req?.headers?.authorization || '');

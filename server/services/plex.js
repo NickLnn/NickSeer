@@ -64,6 +64,62 @@ export async function history(limit = 300, accountId = null) {
     .map((m) => ({ title: m.title || m.grandparentTitle, type: m.type === 'episode' ? 'show' : m.type, grandparentTitle: m.grandparentTitle, year: m.year || Number(String(m.originallyAvailableAt || '').slice(0, 4)) || undefined, viewedAt: m.viewedAt, date: m.viewedAt, guid: m.guid, ratingKey: m.ratingKey, showKey: keyOf(m.grandparentKey), userId: m.accountID }));
 }
 
+// The same list for adding up: every finished play, with season and episode.
+export async function plays(accountId = null) {
+  const params = { sort: 'viewedAt:desc', 'X-Plex-Container-Start': 0, 'X-Plex-Container-Size': 50000 };
+  if (accountId != null) params.accountID = accountId;
+  const keyOf = (k) => /(\d+)$/.exec(String(k || ''))?.[1] || '';
+  return ((await call('/status/sessions/history/all', params, {}, SECTION_TIMEOUT_MS))?.MediaContainer?.Metadata || [])
+    .filter((m) => (m.type === 'movie' || m.type === 'episode') && (accountId == null || String(m.accountID) === String(accountId)))
+    .map((m) => ({
+      from: 'plex', ep: m.type === 'episode', at: Number(m.viewedAt) || 0, key: String(m.ratingKey || keyOf(m.key)), showKey: keyOf(m.grandparentKey),
+      title: m.title || '', show: m.grandparentTitle || '', year: Number(String(m.originallyAvailableAt || m.year || '').slice(0, 4)) || 0,
+      season: Number(m.parentIndex) || 0, episode: Number(m.index) || 0, who: String(m.accountID ?? ''), seconds: 0, percent: 100, done: true
+    }));
+}
+export const accounts = async () => ((await call('/accounts'))?.MediaContainer?.Account || []).map((a) => ({ id: String(a.id), name: String(a.name || '') }));
+
+// The libraries chosen in Settings.
+async function chosenSections() {
+  const only = load().services.plex?.selectedLibraries;
+  return ((await sections())?.MediaContainer?.Directory || []).filter((s) => ['movie', 'show'].includes(s.type)
+    && (!Array.isArray(only) || !only.length || only.includes(String(s.key)) || only.includes(s.title)));
+}
+// Every film, series and episode with what its files are. Paths are kept only
+// where one title has several files; the Library page shows them to admins.
+const fileOf = (it) => {
+  const media = it.Media || [], sizes = media.map((m) => (m.Part || []).reduce((a, p) => a + (Number(p.size) || 0), 0)), size = sizes.reduce((a, n) => a + n, 0), best = [...media].sort((a, b) => (Number(b.height) || 0) - (Number(a.height) || 0))[0] || {};
+  return {
+    key: String(it.ratingKey), title: it.title || '', year: Number(it.year) || 0, addedAt: Number(it.addedAt) || 0,
+    marked: Number(it.viewCount) || 0, markedAt: Number(it.lastViewedAt) || 0, minutes: Math.round((Number(it.duration) || Number(best.duration) || 0) / 60000),
+    // spare: what the smaller copies take, where there is more than one
+    size, spare: size - Math.max(0, ...sizes), versions: media.length,
+    res: String(best.videoResolution || ''), codec: String(best.videoCodec || ''), bitrate: Number(best.bitrate) || 0,
+    ...(media.length > 1 ? { copies: media.map((m, i) => ({ res: String(m.videoResolution || ''), codec: String(m.videoCodec || ''), bitrate: Number(m.bitrate) || 0, size: sizes[i], paths: (m.Part || []).map((p) => String(p.file || '')).filter(Boolean) })).sort((a, b) => b.size - a.size) } : {})
+  };
+};
+export async function allFiles() {
+  const out = { sections: [], movies: [], shows: [], episodes: [] };
+  await Promise.all((await chosenSections()).map(async (s) => {
+    const at = `/library/sections/${s.key}/all`, items = async (p) => (await call(at, p, {}, SECTION_TIMEOUT_MS))?.MediaContainer?.Metadata || [];
+    out.sections.push({ key: String(s.key), title: s.title, type: s.type });
+    const tags = (it) => ({ section: s.title, genres: (it.Genre || []).map((g) => g.tag).filter(Boolean) });
+    if (s.type === 'movie') { for (const it of await items({})) out.movies.push({ ...fileOf(it), ...tags(it) }); return; }
+    const [shows, eps] = await Promise.all([items({ type: 2 }), items({ type: 4 })]);
+    for (const it of shows) out.shows.push({ key: String(it.ratingKey), title: it.title || '', year: Number(it.year) || 0, ...tags(it) });
+    for (const it of eps) out.episodes.push({ ...fileOf(it), showKey: String(it.grandparentRatingKey || ''), season: Number(it.parentIndex) || 0, episode: Number(it.index) || 0 });
+  }));
+  out.sections.sort((a, b) => a.title.localeCompare(b.title));
+  return out;
+}
+// Episodes added since a moment (seconds), newest first. One small answer per library.
+export async function newEpisodes(since) {
+  const lists = await Promise.all((await chosenSections()).filter((s) => s.type === 'show').map(async (s) =>
+    (await call(`/library/sections/${s.key}/all`, { type: 4, sort: 'addedAt:desc', 'X-Plex-Container-Start': 0, 'X-Plex-Container-Size': 1000 }, {}, 15000))?.MediaContainer?.Metadata || []));
+  return lists.flat().map((it) => ({ key: String(it.ratingKey), showKey: String(it.grandparentRatingKey || ''), show: it.grandparentTitle || '', title: it.title || '', season: Number(it.parentIndex) || 0, episode: Number(it.index) || 0, addedAt: Number(it.addedAt) || 0 }))
+    .filter((e) => e.addedAt > since && e.season > 0 && e.episode > 0);
+}
+
 // What Plex itself has marked as watched for the person this key belongs to,
 // and every title they can open. Knows more than any history: things watched
 // before Tautulli existed, and things ticked off by hand.
@@ -539,7 +595,7 @@ export async function forceScan() {
   return { ok: true, triggered: scanned, detail };
 }
 
-export default { itemFiles, showFiles, seasonCounts, test, testWithSections, sections, history, accountIdFor, marksFor, ownerToken, libraryMap, libraryTmdbIds, libraryDetail, libraryScanState, invalidateLibrary, forceScan, isMediaInLibrary, normalizeTitle };
+export default { plays, accounts, allFiles, newEpisodes, itemFiles, showFiles, seasonCounts, test, testWithSections, sections, history, accountIdFor, marksFor, ownerToken, libraryMap, libraryTmdbIds, libraryDetail, libraryScanState, invalidateLibrary, forceScan, isMediaInLibrary, normalizeTitle };
 
 
 

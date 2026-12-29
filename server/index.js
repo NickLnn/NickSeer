@@ -71,6 +71,8 @@ const requestsRouter = await tryRouter('./routes/requests.js');
 const overseerrRouter = await tryRouter('./routes/overseerr.js');
 const webhookRouter = await tryRouter('./routes/webhook.js');
 const pushRouter = await tryRouter('./routes/push.js');
+const libraryRouter = await tryRouter('./routes/library.js');
+const mineRouter = await tryRouter('./routes/mine.js');
 const passkeyRouter = await tryRouter('./routes/passkey.js');
 
 // The only routes the internal cache pre-warm may reach without a session.
@@ -147,6 +149,7 @@ app.use((req, res, next) => {
   if (p.startsWith('/api/settings') && p !== '/api/settings/status' && u.role !== 'admin') return res.status(403).json({ error: 'admin access required' });
   if (p.startsWith('/api/health-detail') && u.role !== 'admin') return res.status(403).json({ error: 'admin access required' });
   if (p.startsWith('/api/discover/live') && u.role !== 'admin') return res.status(403).json({ error: 'admin access required' });
+  if (p.startsWith('/api/library') && u.role !== 'admin') return res.status(403).json({ error: 'admin access required' });
   // Starts a full Plex library scan (audit S18). The button lives on the
   // admin-only Info page; the server now says so too.
   if (p === '/api/status/plex/sync' && u.role !== 'admin') return res.status(403).json({ ok: false, error: 'Only an admin can start a Plex scan.' });
@@ -175,6 +178,8 @@ if (requestRouter) app.use('/api/request', requestRouter);
 if (healthRouter) app.use('/api/health-detail', healthRouter);
 if (requestsRouter) app.use('/api/requests', requestsRouter);
 if (pushRouter) app.use('/api/push', pushRouter);
+if (libraryRouter) app.use('/api/library', libraryRouter);
+if (mineRouter) app.use('/api/mine', mineRouter);
 if (webhookRouter) app.use('/api/v1/webhook', webhookRouter);
 if (overseerrRouter) app.use('/api/v1', overseerrRouter);
 
@@ -303,6 +308,9 @@ const server = app.listen(PORT, () => {
   // Plex watchlists -> approval queue. Does nothing until an admin turns it on
   // in Settings.
   import('./services/watchlist.js').then((m) => m.start()).catch((e) => console.warn('[boot] watchlist checks failed to start:', e.message));
+
+  // "New episode" messages, for people who turned notifications on.
+  import('./services/episodes.js').then((m) => m.start()).catch((e) => console.warn('[boot] new episode messages failed to start:', e.message));
 
   // Pre-warm caches in the background (non-blocking).
   //

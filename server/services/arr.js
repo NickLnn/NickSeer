@@ -326,5 +326,16 @@ export async function add(kind, tmdbId, opts = {}) {
   return res;
 }
 
-export default { sonarrSeries, existingSeries, test, qualityProfiles, rootFolders, tags, diskSpace, sanitizeOptions, ensureTag, queue, lookup, add, monitoredCatalog, monitoredSet, isMonitored, webUrl, invalidateCatalog };
+// The files Radarr / Sonarr count as theirs, as "name|size": folders can have
+// another name inside each container, so a path cannot be compared.
+const fileId = (path, size) => `${String(path || '').split(/[\\/]/).pop()}|${Number(size) || 0}`;
+export const radarrFiles = () => cached('arr:files:radarr', 600000, async () => (await call('radarr', '/movie')).filter((m) => m.movieFile).map((m) => fileId(m.movieFile.relativePath || m.movieFile.path, m.movieFile.size)));
+export async function sonarrFiles(tmdbId, title) {
+  const plain = (s) => String(s || '').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+  const all = await cached('arr:files:series', 600000, async () => (await call('sonarr', '/series')).map((s) => ({ id: s.id, tmdbId: Number(s.tmdbId) || 0, title: plain(s.title) })));
+  const s = all.find((x) => tmdbId && x.tmdbId === Number(tmdbId)) || all.find((x) => x.title === plain(title));
+  return s ? cached(`arr:files:series:${s.id}`, 600000, async () => (await call('sonarr', `/episodefile?seriesId=${s.id}`)).map((f) => fileId(f.relativePath || f.path, f.size))) : [];
+}
+
+export default { radarrFiles, sonarrFiles, fileId, sonarrSeries, existingSeries, test, qualityProfiles, rootFolders, tags, diskSpace, sanitizeOptions, ensureTag, queue, lookup, add, monitoredCatalog, monitoredSet, isMonitored, webUrl, invalidateCatalog };
 

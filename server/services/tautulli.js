@@ -8,13 +8,13 @@ function cfg() {
   return { base: s.url.replace(/\/+$/, ''), key: s.apikey };
 }
 
-async function cmd(command, params = {}) {
+async function cmd(command, params = {}, timeoutMs = 8000) {
   const { base, key } = cfg();
   const url = new URL(base + '/api/v2');
   url.searchParams.set('apikey', key);
   url.searchParams.set('cmd', command);
   for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
-  const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
+  const res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
   if (!res.ok) throw new Error(`tautulli ${res.status}: ${await res.text()}`);
   const json = await res.json();
   if (json?.response?.result !== 'success') throw new Error('tautulli: ' + (json?.response?.message || 'error'));
@@ -75,6 +75,24 @@ export async function history(length = 300, userIdentifier) {
     user: r.friendly_name || r.user,
     userId: r.user_id
   }));
+}
+
+// Every play by everyone, small: what the Library page and "Your year" add up.
+export async function plays(userId) {
+  const params = { length: 50000, order_column: 'date', order_dir: 'desc' };
+  if (userId != null) params.user_id = userId;
+  const rows = (await cmd('get_history', params, 30000))?.data || [];
+  return rows
+    // Checked again here: a server that ignored the filter would mix people.
+    .filter((r) => (r.media_type === 'movie' || r.media_type === 'episode') && (userId == null || String(r.user_id) === String(userId)))
+    .map((r) => {
+      const ep = r.media_type === 'episode';
+      return {
+        from: 'tautulli', ep, at: num(r.date), key: String(r.rating_key || ''), showKey: ep ? String(r.grandparent_rating_key || '') : '',
+        title: r.title || r.full_title || '', show: ep ? r.grandparent_title || '' : '', year: num(r.year), season: num(r.parent_media_index), episode: num(r.media_index),
+        who: String(r.user_id ?? ''), name: String(r.user || ''), seconds: num(r.play_duration ?? r.duration), percent: num(r.percent_complete), done: num(r.watched_status) >= 1 || num(r.percent_complete) >= 85
+      };
+    });
 }
 
 export async function historyDays(days = 30, userIdentifier, length = 600) {
@@ -357,4 +375,4 @@ export async function homeStats(days = 30, count = 10) {
   };
 }
 
-export default { test, users, resolveUserId, history, historyDays, activity, homeStats, historyQuery, summarize, playDetail, userList };
+export default { plays, test, users, resolveUserId, history, historyDays, activity, homeStats, historyQuery, summarize, playDetail, userList };

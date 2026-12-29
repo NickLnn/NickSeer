@@ -251,8 +251,53 @@ function finderBar(host) {
     if (d.hiddenSeen && d.spec) say(`${d.hiddenSeen} more fit, but you have seen ${d.hiddenSeen === 1 ? 'it' : 'them'}.`, 'Show', () => again({ ...d.spec, seen: 'yes' }));
     if (window.__nsScanImdb) window.__nsScanImdb();
   }
+  // Watch together: only people who said yes, themselves, can be picked.
+  const together = async () => {
+    const seq = ++askSeq; got = null; input.value = ''; press();
+    const mine = () => seq === askSeq && box.isConnected, wt = make('div', { className: 'wt' }), out = make('div');
+    const x = make('button', { type: 'button', className: 'ais-close', 'data-nav': '' }, 'Close'); x.onclick = close;
+    const bar = make('div', { className: 'ais-un wt-bar' }); bar.append(make('h2', {}, 'Watch together'), x);
+    box.hidden = false; box.replaceChildren(bar, wt, out); tg.setAttribute('aria-pressed', 'true');
+    const btn = (cls, text, fn) => { const b = make('button', { type: 'button', className: cls, 'data-nav': '' }, text); b.onclick = fn; return b; };
+    const choose = async (on) => { const r = await send('/api/mine/choices', { name: 'together', on }); if (!mine()) return; if (r.error) wt.append(make('p', {}, r.error)); else together(); };
+    wt.append(make('p', {}, 'Loading…'));
+    const d = await send('/api/mine/together'); if (!mine()) return;
+    wt.replaceChildren();
+    if (d.error || !d.signedIn) { wt.append(make('p', {}, d.error || 'Sign in with your own account to use this.')); return; }
+    if (!d.on) {
+      wt.append(make('p', {}, 'Choose who you are watching with and get films and series that fit all of you and nobody has seen.'),
+        make('p', {}, 'You have to join first, and others can then pick you too. They only see suggestions, never what you watched. But a title that is missing can hint that someone has seen it. You can stop at any time.'), btn('btn btn-accent', 'Join', () => choose(true)));
+      return;
+    }
+    const leave = btn('wt-link', 'Stop taking part', () => choose(false));
+    if (!d.people.length) { wt.append(make('p', {}, 'You are in. Nobody else has joined yet: they do it here, with the same button.'), leave); return; }
+    const withWho = new Set(), kind = { media: '', library: false };
+    const who = make('div', { className: 'wt-who', role: 'group', 'aria-label': 'Who is watching with you?' });
+    const toggle = (host, label, get, set) => { const b = btn('', label, () => { set(); host.querySelectorAll('button').forEach((e) => e.setAttribute('aria-pressed', String(e.isOn()))); find.disabled = !withWho.size; }); b.isOn = get; b.setAttribute('aria-pressed', String(get())); host.append(b); };
+    const find = btn('btn btn-accent', 'Find something', async () => {
+      const run = ++askSeq; find.disabled = true; out.innerHTML = '<div class="ais-grid">' + skeletonCards(6) + '</div>';
+      const r = await send('/api/mine/together', { with: [...withWho], ...kind });
+      if (run !== askSeq || !box.isConnected) return;
+      find.disabled = false; out.innerHTML = '';
+      const say = (text) => out.append(make('div', { className: 'ais-msg' }, text));
+      if (r.gone) return together();
+      if (r.error) return say(r.error);
+      if (r.unsure) say('Plex did not say everything that was watched, so one of you may have seen some of these.');
+      if (!r.items.length) return say('Nothing fits all of you this way. Try without the filters.');
+      const grid = make('div', { className: 'ais-grid' }); r.items.forEach((it) => grid.appendChild(tile(it))); out.append(grid);
+      if (window.__nsScanImdb) window.__nsScanImdb();
+    });
+    find.disabled = true;
+    for (const p of d.people) toggle(who, p.name, () => withWho.has(p.name), () => { if (withWho.has(p.name)) withWho.delete(p.name); else if (withWho.size < 4) withWho.add(p.name); });
+    const kinds = make('div', { className: 'wt-who', role: 'group', 'aria-label': 'What' });
+    for (const [v, t] of [['', 'Anything'], ['movie', 'Movies'], ['tv', 'Series']]) toggle(kinds, t, () => kind.media === v, () => { kind.media = v; });
+    toggle(kinds, 'Only what is in the library', () => kind.library, () => { kind.library = !kind.library; });
+    const last = make('div', { className: 'wt-go' }); last.append(find, leave);
+    wt.append(make('p', {}, 'Who is watching with you?'), who, kinds, last);
+  };
   const pick = (kind) => { input.value = ''; run({ pick: kind }, () => send('/api/discover/pick?kind=' + kind)); };
   for (const [kind, label] of PICKS) { const b = make('button', { type: 'button', 'data-nav': '', 'data-pick': kind }, label); b.onclick = () => pick(kind); row.append(b); }
+  const tg = make('button', { type: 'button', 'data-nav': '' }, 'Watch together'); tg.onclick = together; row.prepend(tg);
   form.addEventListener('submit', (e) => {
     e.preventDefault();
     const typed = input.value.trim(); if (!typed) { input.focus(); return; }

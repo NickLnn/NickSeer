@@ -112,6 +112,8 @@ const PERSIST_PREFIXES = [
   'anticipated:',     // coming soon
   'boxoffice:',       // weekend box office
   'poster:',          // title -> poster/tmdbId lookups
+  'brief:',           // a title's name, genres and poster (Library page, Home)
+  'year:facts:',      // genres and cast behind "Your year" (nothing personal)
   'imdbid:',          // tmdb id -> imdb id
   'rating:',          // OMDb ratings
   'movie:financials:',

@@ -610,12 +610,22 @@ async function afterAuth() {
   } else {
     const initialView = getInitialView();
     showView(initialView);
+    openFromMessage();
   }
+}
+
+// A phone message about one title ends in ?open=tv:123: its page opens over Home.
+function openFromMessage() {
+  const q = new URLSearchParams(location.search), m = /^(movie|tv):(\d{1,10})$/.exec(q.get('open') || '');
+  if (!q.has('open')) return;
+  q.delete('open');
+  try { history.replaceState(null, '', location.pathname + (q.size ? '?' + q : '') + location.hash); } catch { /* the address stays */ }
+  if (m) openDetail({ media: m[1], id: Number(m[2]) });
 }
 
 function getInitialView() {
   const hash = (location.hash || '').replace(/^#\/?/, '').toLowerCase().trim();
-  const validViews = ['home', 'movies', 'shows', 'ai', 'streaming', 'new', 'boxoffice', 'coming', 'status', 'info', 'live', 'requests'];
+  const validViews = ['home', 'movies', 'shows', 'ai', 'streaming', 'new', 'boxoffice', 'coming', 'status', 'info', 'live', 'library', 'requests', 'year'];
   if (hash && validViews.includes(hash)) return hash;
   
   try {
@@ -671,7 +681,7 @@ try {
   const earlyHash = (location.hash || '').replace(/^#\/?/, '').toLowerCase().trim();
   const earlySaved = sessionStorage.getItem('ns_active_view') || localStorage.getItem('ns_active_view') || '';
   const earlyView = earlyHash || earlySaved;
-  const validViews = ['home', 'movies', 'shows', 'ai', 'streaming', 'new', 'boxoffice', 'coming', 'status', 'info', 'live', 'requests'];
+  const validViews = ['home', 'movies', 'shows', 'ai', 'streaming', 'new', 'boxoffice', 'coming', 'status', 'info', 'live', 'library', 'requests', 'year'];
   if (earlyView && validViews.includes(earlyView) && earlyView !== 'home') {
     document.querySelectorAll('.nav-link, .bottom-nav-item, .drawer-item').forEach((n) => {
       if (n.dataset.view === earlyView) n.classList.add('active');
@@ -754,7 +764,7 @@ export async function updateRoleVisibility(force = false) {
   }
 
   // Admin-only navigation views
-  const adminViews = ['info', 'live'];
+  const adminViews = ['info', 'live', 'library'];
   document.querySelectorAll('.nav-link, .drawer-item, .bottom-nav-item').forEach((el) => {
     const v = el.dataset.view;
     if (adminViews.includes(v)) {
@@ -791,7 +801,7 @@ async function showView(view, force = false) {
   // Navigating away ALWAYS tears down whatever is covering the app. This is
   // the fix for "tapping the nav bar behind an open modal does nothing".
   closeAllOverlays();
-  if (['info', 'live'].includes(view)) {
+  if (['info', 'live', 'library'].includes(view)) {
     const isAdmin = await updateRoleVisibility();
     if (seq !== currentViewSeq) return;
     if (!isAdmin) {
@@ -831,7 +841,8 @@ async function showView(view, force = false) {
   if (!force && route && hasCache(route)) {
     // SWR: Don't show skeleton, let it render instantly from cache
   } else {
-    if (!['info', 'live', 'status'].includes(view)) {
+    if (['library', 'year'].includes(view)) { if (changed) app.innerHTML = ''; }   // these draw their own waiting text
+    else if (!['info', 'live', 'status'].includes(view)) {
       app.innerHTML = skeleton(view);
     }
   }
@@ -880,7 +891,7 @@ async function showView(view, force = false) {
 
 window.addEventListener('hashchange', () => {
   const currentHash = (location.hash || '').replace(/^#\/?/, '').toLowerCase().trim();
-  const validViews = ['home', 'movies', 'shows', 'ai', 'streaming', 'new', 'boxoffice', 'coming', 'status', 'info', 'live', 'requests'];
+  const validViews = ['home', 'movies', 'shows', 'ai', 'streaming', 'new', 'boxoffice', 'coming', 'status', 'info', 'live', 'library', 'requests', 'year'];
   if (currentHash && validViews.includes(currentHash) && currentHash !== currentView) {
     showView(currentHash, false);
   }

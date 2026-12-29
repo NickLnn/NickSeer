@@ -341,4 +341,40 @@ export async function pick(userId, kind) {
   return { items: mixed(items).slice(0, 24), marksFailed: me.marksFailed, history: me.seeds.length > 0 };
 }
 
-export default { find, pick, mixed, clean, describe, isEmpty, PICKS };
+// ---------------------------------------------------------------------------
+// Watch together
+// ---------------------------------------------------------------------------
+// For two to five people who all agreed to it. The answer says nothing about any
+// one of them: no "because X watched", no count of what somebody has seen.
+export async function together(users, { media = '', library = false } = {}) {
+  const all = await Promise.all(users.map(personOf)), kinds = media ? [media] : ['movie', 'tv'];
+  // A genre counts for as much as it does for the one who cares least about it.
+  const shared = NAMES.map((g) => [g, Math.min(...all.map((p) => { const sum = p.seeds.reduce((n, x) => n + x.weight, 0) || 1; return Math.max(...GENRES[g].slice(0, 2).map((id) => p.affinity.get(id) || 0)) / sum; }))])
+    .filter((x) => x[1] > 0).sort((a, b) => b[1] - a[1]).slice(0, 3).map((x) => x[0]);
+  const lists = await Promise.all([
+    ...all.map((p) => fromSeeds({ media, genres: [] }, p)),
+    ...kinds.flatMap((m) => [...shared.map((g) => idOf(g, m)).filter(Boolean), ''].map((g) => quiet(discover(m, { ...(g ? { with_genres: g } : {}), sort_by: 'vote_count.desc', 'vote_average.gte': 7, 'vote_count.gte': 500 }), [])))
+  ]);
+  const pool = new Map();
+  for (const l of lists) for (const x of l) { const k = `${x.media}:${x.id}`, had = pool.get(k); if (had) had.n++; else pool.set(k, { ...x, n: 1 }); }
+  if (library) for (const x of fromLibrary({ media, genres: [], without: [], sort: 'best' }, all[0]).slice(0, 200)) { const k = `${x.media}:${x.id}`; if (!pool.has(k)) pool.set(k, { ...x, n: 1, shelf: true }); }
+  const ok = (x) => {
+    const entries = all.map((p) => p.entryOf(x));
+    // "In library" only when everyone can open it.
+    x.entry = entries.every(Boolean) ? entries[0] : null;
+    if (library && !x.entry) return false;
+    if (all.some((p, i) => p.no.has(`${x.media}:${x.id}`) || p.seenIt(x, entries[i]))) return false;
+    if (x.shelf) return true;
+    return !!x.poster_path && yearOf(x) > 0 && (x.release_date || x.first_air_date) <= today() && (x.vote_count || 0) >= 300 && (x.vote_average || 0) >= 6.5 && all.every((p) => !p.seeds.length || p.taste.allows(x));
+  };
+  const score = (x) => { const fits = all.map((p) => (p.seeds.length ? p.taste.fit(x) : 0.5)); return (0.3 + quality(x)) * (0.2 + Math.min(...fits) + 0.4 * fits.reduce((a, b) => a + b, 0) / fits.length) * (1 + 0.15 * Math.min(3, x.n - 1)) * (0.4 + 0.6 * Math.min(1, Math.log10(1 + (x.vote_count || 0)) / 4)) * (x.entry ? 1.3 : 1); };
+  let list = [...pool.values()].filter(ok);
+  // From the shelf: read first, a library title has no votes or genres of TMDB.
+  const shelf = await mapLimit(list.filter((x) => x.shelf).slice(0, LOOK), FANOUT, async (x) => { const more = await quiet(look(x.media, x.id), null); return more ? { ...x, ...more, shelf: false } : null; });
+  list = [...list.filter((x) => !x.shelf), ...shelf.filter((x) => x && ok(x))].sort((a, b) => score(b) - score(a));
+  const best = (media ? list : mixed(list)).slice(0, 24);
+  const full = await mapLimit(best, FANOUT, async (x) => ({ ...x, minutes: x.minutes || (await quiet(look(x.media, x.id), null))?.minutes || 0 }));
+  return { items: full.map((x) => shape(x, '')), unsure: all.some((p) => p.marksFailed) || undefined };
+}
+
+export default { together, find, pick, mixed, clean, describe, isEmpty, PICKS };

@@ -16,6 +16,7 @@ const pic = (d) => `<svg viewBox="0 0 24 24" width="19" height="19" fill="none" 
 const I_NO = pic('<path class="fill" d="M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z"/><path d="M17 14V2"/>');
 const I_SEEN = pic('<path d="M2.2 12.3a1 1 0 0 1 0-.7 10.7 10.7 0 0 1 19.6 0 1 1 0 0 1 0 .7 10.7 10.7 0 0 1-19.6 0"/><circle cx="12" cy="12" r="3"/>');
 const I_SHARE = icon('<path d="M8 10V2M5 4.6 8 1.8l3 2.8M3 8.5V14h10V8.5"/>');
+const I_FLAG = icon('<path d="M3.5 14.5v-12M3.5 3h8.5l-2 3 2 3H3.5"/>');
 const I_CHECK = icon('<path d="M3 8.5 6.5 12 13 4.5"/>');
 
 // The brands' own artwork (vector, so sharp at any size), not letters set in a
@@ -182,6 +183,7 @@ export function renderTitlePage(cardEl, d, item, h, { loading = false } = {}) {
         catch (e) { if (e && e.name !== 'AbortError') toast('Could not share', 'bad'); }
       } }));
     }
+    if (!loading && d.inLibrary && window.openReport) out.push(el('button', { class: 'tp-btn', type: 'button', 'data-nav': '', title: 'Wrong subtitles, no sound, bad picture', onclick: () => window.openReport({ id: d.id, media: d.media, title: d.title, seasons: d.seasons || [] }), html: I_FLAG + 'Report a problem' }));
     if (!loading && marks) {
       if (can.seen) out.push(el('button', { class: 'tp-btn tp-seen', type: 'button', 'data-nav': '', 'aria-pressed': String(marks.seen), title: marks.seen ? 'Press to undo' : 'I watched it somewhere else', html: I_SEEN + 'Seen it', onclick: () => flip('seen') }));
       if (can.no) out.push(el('button', { class: 'tp-btn tp-no', type: 'button', 'data-nav': '', 'aria-pressed': String(marks.no), title: marks.no ? 'Press to allow it again' : 'Never suggest this to me again', html: I_NO + 'Not interested', onclick: () => flip('no') }));

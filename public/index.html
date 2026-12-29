@@ -36,6 +36,7 @@
   <link rel="stylesheet" href="/css/enhance.css?v=20261228_2300" />
   <link rel="stylesheet" href="/css/theme.css?v=20261002_0215" />
   <link rel="stylesheet" href="/css/look.css?v=20261228_1900" />
+  <link rel="stylesheet" href="/css/pages.css?v=20261229_0300" />
   <!-- Settings › General › Design. app.js keeps this in step with the server. -->
   <script>try { if (localStorage.getItem('ns_look') === 'classic') document.documentElement.classList.remove('ns-look'); } catch (e) { /* new design */ }</script>
 </head>
@@ -60,6 +61,7 @@
       <button class="nav-link" data-nav data-view="boxoffice">Box Office</button>
       <button class="nav-link" data-nav data-view="coming">Coming Soon</button>
       <button class="nav-link" data-nav data-view="live">Live Streaming</button>
+      <button class="nav-link" data-nav data-view="library" style="display:none">Library</button>
       <button class="nav-link" data-nav data-view="status">Downloads</button>
       <button class="nav-link" data-nav data-view="info">Info</button>
       <button class="nav-link" data-nav data-view="requests" style="display:none">Requests</button>
@@ -94,6 +96,7 @@
         <button class="drawer-item" data-view="boxoffice"><span class="d-ic"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V11M10 20V4M16 20v-7M21 20H3"/></svg></span> Box Office Top 10</button>
         <button class="drawer-item" data-view="coming"><span class="d-ic"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg></span> Coming Soon</button>
         <button class="drawer-item" data-view="live"><span class="d-ic"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="2"/><path d="M7.8 7.8a6 6 0 0 0 0 8.4M16.2 7.8a6 6 0 0 1 0 8.4M5 5a10 10 0 0 0 0 14M19 5a10 10 0 0 1 0 14"/></svg></span> Live Streaming</button>
+        <button class="drawer-item" data-view="library"><span class="d-ic"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4v16M8.5 4v16M13 4.6l4.6 15M3 20h18"/></svg></span> Library</button>
 
         <div class="drawer-section-title">Manage</div>
         <button class="drawer-item" data-view="requests" id="drawerRequestsBtn"><span class="d-ic"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V2.8h6V4M9 10h6M9 14h6"/></svg></span> Requests</button>
@@ -157,15 +160,18 @@
   <script type="module" src="/js/collections.js?v=20261228_1500"></script>
   <script type="module" src="/js/logo.js?v=20261109_2400"></script>
   <script type="module" src="/js/brands.js?v=20261109_2100"></script>
-  <script type="module" src="/js/menu.js?v=20261226_2130"></script>
+  <script type="module" src="/js/menu.js?v=20261229_0100"></script>
   <script type="module" src="/js/plexcard.js?v=20261226_2130"></script>
   <script type="module" src="/js/stats.js?v=20261226_2130"></script>
   <script type="module" src="/js/live.js?v=20261226_2130"></script>
   <script type="module" src="/js/libinfo.js?v=20261226_2130"></script>
   <script type="module" src="/js/info.js?v=20261226_2130"></script>
+  <script type="module" src="/js/library.js?v=20261229_0300"></script>
+  <script type="module" src="/js/report.js?v=20261229_0100"></script>
+  <script type="module" src="/js/year.js?v=20261229_0200"></script>
   <script type="module" src="/js/settings-ai.js?v=20261228_1900"></script>
   <script type="module" src="/js/settings-tuning.js?v=20261227_2230"></script>
-  <script type="module" src="/js/aisuggest.js?v=20261228_2300"></script>
+  <script type="module" src="/js/aisuggest.js?v=20261229_0100"></script>
   <script type="module" src="/js/buttons.js?v=20261226_2130"></script>
   <script type="module" src="/js/approvals.js?v=20261226_2130"></script>
   <script type="module" src="/js/roles.js?v=20261002_0215"></script>
