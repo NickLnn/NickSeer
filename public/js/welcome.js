@@ -7,7 +7,7 @@
 
 const LAST_USER = 'nickseer_last_user';
 function token() { return localStorage.getItem('nickseer_token') || ''; }
-function setToken(t) { localStorage.setItem('nickseer_token', t); }
+function setToken(t) { localStorage.setItem('nickseer_token', t); localStorage.removeItem('nickseer_admin_token'); }   // a new sign-in: no admin kept aside
 function authHeaders() { const t = token(); return t ? { Authorization: 'Bearer ' + t } : {}; }
 
 let bgTimer = null;

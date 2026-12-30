@@ -35,7 +35,9 @@ if (nav && right) {
   function fit() {
     links.forEach((l) => l.classList.remove('nm-over'));
     wrap.hidden = true; bar.classList.remove('nm-on');
-    if (nav.offsetParent && nav.scrollWidth > nav.clientWidth + 1) {
+    // The menu on the left has room for every word (sidenav.js).
+    const onSide = getComputedStyle(nav).position === 'fixed';
+    if (!onSide && nav.offsetParent && nav.scrollWidth > nav.clientWidth + 1) {
       wrap.hidden = false; bar.classList.add('nm-on');
       // Sits right after the last word, as if it were one of them.
       wrap.style.marginLeft = `calc(${parseFloat(getComputedStyle(nav).columnGap) || 0}px - ${parseFloat(getComputedStyle(bar).columnGap) || 0}px)`;
@@ -49,6 +51,8 @@ if (nav && right) {
     seenBy.takeRecords();
   }
   let due = 0;
+  // Settings > General > Menu (menuplace.js).
+  document.addEventListener('menu:place', () => later());
   const later = () => { if (!due) due = requestAnimationFrame(() => { due = 0; fit(); }); };
 
   // Menu words appear and go with the account's role; "active" moves with the page.

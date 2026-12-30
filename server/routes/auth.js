@@ -280,6 +280,13 @@ router.post('/act-as', (req, res) => {
   if (!target) return res.status(200).json({ ok: false, error: 'No such account.' });
   if ((target.role || 'user') === 'admin') return res.status(200).json({ ok: false, error: 'That account is an admin.' });
   const admin = auth.findUser(me.username);
+  // "This device belongs to …": an ordinary session of that person, with
+  // nothing of the admin in it. People whose Plex account is a local one have
+  // no Plex sign-in of their own, so an admin signs their device in.
+  if ((req.body || {}).stay === true) {
+    console.log(`[auth] ${admin.username} signed a device in as ${target.username}`);
+    return res.json({ ok: true, token: auth.makeToken(target), user: { username: target.username, role: target.role || 'user' } });
+  }
   console.log(`[auth] ${admin.username} is viewing as ${target.username}`);
   res.json({ ok: true, token: auth.makeActAsToken(target, admin), user: { username: target.username, role: target.role || 'user', actingAdmin: admin.username } });
 });

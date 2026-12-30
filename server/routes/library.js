@@ -14,6 +14,8 @@ router.get('/overview', async (req, res) => {
   try { res.json({ ...lib.overview(await lib.library(force)), problems: problems.openCount() }); } catch (e) { fail(res, e); }
 });
 router.get('/titles', async (req, res) => { try { res.json(await lib.titles(req.query)); } catch (e) { fail(res, e); } });
+router.get('/unfinished', async (req, res) => { try { res.json(await lib.open(req.query)); } catch (e) { fail(res, e); } });
+router.get('/watched-by', async (req, res) => { try { res.json({ people: await lib.watchedBy(new Set(String(req.query.ids || '').split(',').slice(0, 60).map(Number))) }); } catch (e) { fail(res, e); } });
 router.get('/title/:key', async (req, res) => { try { res.json(await lib.title(req.params.key)); } catch (e) { fail(res, e); } });
 
 router.get('/problems', (req, res) => res.json({ problems: problems.all(), kinds: problems.KINDS }));

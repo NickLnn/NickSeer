@@ -113,6 +113,7 @@ const PERSIST_PREFIXES = [
   'boxoffice:',       // weekend box office
   'poster:',          // title -> poster/tmdbId lookups
   'brief:',           // a title's name, genres and poster (Library page, Home)
+  'season:facts:',    // seasons of a series, for "Missing seasons"
   'fresh:',           // new and coming titles, the same list for everyone
   'year:facts:',      // genres and cast behind "Your year" (nothing personal)
   'imdbid:',          // tmdb id -> imdb id

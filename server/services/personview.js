@@ -17,6 +17,11 @@ const TALK = 10767, NEWS = 10763;
 const SELF_RE = /(^|[\s(\-/])(self|himself|herself|themselves|themself)([\s)\-/,]|$)|archive footage|uncredited/i;
 const CREW_KEEP = ['Director', 'Writer', 'Screenplay', 'Producer', 'Executive Producer', 'Creator', 'Story', 'Novel', 'Original Music Composer', 'Director of Photography'];
 
+// Directing comes first in the text under a title and counts most in "known
+// for": Spielberg is known for Jaws before the films he only produced.
+const JOB_ORDER = ['Director', 'Creator', 'Writer', 'Screenplay', 'Story', 'Novel', 'Original Music Composer', 'Director of Photography', 'Producer', 'Executive Producer'];
+const jobWeight = (jobs) => Math.max(...jobs.map((j) => (j === 'Executive Producer' ? 0.4 : j === 'Producer' ? 0.6 : j === 'Story' || j === 'Novel' ? 0.9 : 1)));
+
 const yearOf = (c) => String(c.release_date || c.first_air_date || '').slice(0, 4);
 const dateOf = (c) => String(c.release_date || c.first_air_date || '');
 
@@ -69,6 +74,33 @@ export function pickPeople(results, query, { img = (x) => x, limit = 12 } = {}) 
     }));
 }
 
+// Directors of one series from TMDB's aggregate_credits (its plain credits only
+// name the regular crew): how many episodes each made, most first.
+export function seriesDirectors(aggregate) {
+  return (aggregate?.crew || []).map((c) => ({
+    id: c.id, name: c.name, profile_path: c.profile_path || null,
+    episodes: (c.jobs || []).filter((j) => j.job === 'Director').reduce((n, j) => n + (j.episode_count || 0), 0)
+  })).filter((c) => c.episodes > 0).sort((a, b) => b.episodes - a.episodes);
+}
+
+// The "Director" row under the cast. A film: everyone credited as Director.
+// A series: its creators, then the people who directed most of the episodes.
+export function pickMakers(d, media, { img = (x) => x } = {}) {
+  const out = new Map();
+  const add = (c, character) => {
+    const prev = out.get(c.id);
+    if (prev) { if (character !== prev.character) prev.character += ', ' + character.toLowerCase(); }
+    else out.set(c.id, { id: c.id, name: c.name, character, photo: img(c.profile_path, 'w185') });
+  };
+  if (media === 'tv') {
+    (d.created_by || []).slice(0, 4).forEach((c) => add(c, 'Creator'));
+    (d.series_directors || []).slice(0, 4).forEach((c) => add(c, `${c.episodes} episode${c.episodes === 1 ? '' : 's'}`));
+  } else {
+    (d.credits?.crew || []).filter((c) => c.job === 'Director').slice(0, 16).forEach((c) => add(c, 'Director'));
+  }
+  return [...out.values()];
+}
+
 export function buildPersonView(p, { isOwned = () => false, img = (x) => x, today = new Date().toISOString().slice(0, 10) } = {}) {
   const shape = (c, extra = {}) => {
     const media = c.media_type === 'tv' ? 'tv' : 'movie';
@@ -116,9 +148,13 @@ export function buildPersonView(p, { isOwned = () => false, img = (x) => x, toda
     const key = (c.media_type === 'tv' ? 'tv' : 'movie') + ':' + c.id;
     const prev = crewMap.get(key);
     if (prev) { if (!prev.jobs.includes(c.job)) prev.jobs.push(c.job); }
-    else crewMap.set(key, { raw: c, jobs: [c.job], score: Math.log10(1 + (c.vote_count || 0)) * (c.vote_average || 5) });
+    else crewMap.set(key, { raw: c, jobs: [c.job] });
   }
   const crewAll = [...crewMap.values()];
+  for (const e of crewAll) {
+    e.jobs.sort((a, b) => JOB_ORDER.indexOf(a) - JOB_ORDER.indexOf(b));
+    e.score = Math.log10(1 + (e.raw.vote_count || 0)) * (e.raw.vote_average || 5) * jobWeight(e.jobs);
+  }
   const crewItem = (e) => shape(e.raw, { job: e.jobs.slice(0, 2).join(' · ') });
   const crewKnownFor = crewAll.filter((e) => e.raw.poster_path).sort((a, b) => b.score - a.score).slice(0, 20).map(crewItem);
 
@@ -156,6 +192,10 @@ export function buildPersonView(p, { isOwned = () => false, img = (x) => x, toda
   const announced = everything.filter((f) => !f.date)
     .sort((a, b) => (b.popularity - a.popularity) || a.title.localeCompare(b.title)).slice(0, 40).map(slim);
 
+  // What they directed and has come out, for the "Directed" tab.
+  const directedKeys = new Set(crewAll.filter((e) => e.jobs.includes('Director')).map((e) => (e.raw.media_type === 'tv' ? 'tv' : 'movie') + ':' + e.raw.id));
+  const directed = filmography.filter((f) => directedKeys.has(f.media + ':' + f.id));
+
   // ---- facts -------------------------------------------------------------------
   // From every credit (the list above is capped), ignoring anything dated before
   // the person could plausibly have worked — archive footage in documentaries.
@@ -190,7 +230,7 @@ export function buildPersonView(p, { isOwned = () => false, img = (x) => x, toda
       from: years.length ? Math.min(...years) : null,
       to: years.length ? Math.max(...years) : null
     },
-    inLibrary, knownFor, upcoming, announced, crewKnownFor, filmography
+    inLibrary, knownFor, upcoming, announced, crewKnownFor, directed, filmography
   };
 }
 

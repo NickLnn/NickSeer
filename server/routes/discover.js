@@ -1,5 +1,6 @@
 import collections from '../services/collections.js';
-import { buildPersonView, pickPeople } from '../services/personview.js';
+import browse from '../services/browse.js';
+import { buildPersonView, pickPeople, pickMakers, seriesDirectors } from '../services/personview.js';
 // Discovery routes. Every list leaves with the IMDb scores already known
 // (ratings.attach), so a poster shows its badge from the first frame.
 import express from '../mini.js';
@@ -28,7 +29,7 @@ import { allow } from '../lib/ratelimit.js';
 const FANOUT = 8;
 
 const router = express.Router();
-const WITH_TITLES = /\/(home|deck|rows|streaming|trending|imdb-top|ai-suggest|new|anticipated|boxoffice|boxoffice\/alltime|search|(top|person|collection|movie|tv)\/[^/]+)$/;
+const WITH_TITLES = /\/(home|deck|rows|streaming|trending|imdb-top|ai-suggest|new|anticipated|boxoffice|boxoffice\/alltime|search|(movies|shows)\/(browse|top)|shows\/seasons|(top|person|collection|movie|tv)\/[^/]+)$/;
 router.use((req, res, next) => {
   if (req.method === 'GET' && WITH_TITLES.test(req.path)) { const send = res.json; res.json = (o) => send(ratings.attach(o)); }
   next();
@@ -247,9 +248,30 @@ router.get('/brand-logos', async (req, res) => {
 // IMDb Top (chart/list) — items carry imdbRating from the chart when available.
 router.get('/imdb-top', async (req, res) => {
   const media = req.query.media === 'tv' ? 'tv' : 'movie';
-  try { const data = await cached(`imdb-top:v2:${media}`, TTL_DAY, async () => { const t = await tmdb.imdbTop(media, 250); return { source: t.source, items: t.items.map((c, i) => ({ rank: i + 1, ...mini(c) })) }; }, isForce(req)); res.json(data); }
+  try { res.json(await chartOf(media, isForce(req))); }
   catch (e) { res.status(200).json({ error: e.message, items: [] }); }
 });
+
+// The Movies page. "Seen" is always the asking person's own.
+const chartOf = (media, force) => cached(`imdb-top:v2:${media}`, TTL_DAY, async () => { const t = await tmdb.imdbTop(media, 250); return { source: t.source, items: t.items.map((c, i) => ({ rank: i + 1, ...mini(c) })) }; }, force);
+router.get('/movies/genres', async (req, res) => { try { res.json(await browse.genres(isForce(req))); } catch (e) { res.status(200).json({ error: e.message, tiles: [], all: browse.GENRES.map(([id, name]) => ({ id, name })) }); } });
+router.get('/movies/top', async (req, res) => { try { const c = await chartOf('movie', isForce(req)); res.json({ source: c.source, ...(await browse.top(viewAs(req) || req.query.userId || '', c.items)) }); } catch (e) { res.status(200).json({ error: e.message, items: [] }); } });
+router.get('/movies/browse', async (req, res) => {
+  if (!allow(`browse:${req.user?.username || req.user?.plexId || req.ip || 'anon'}`, 90, 60000)) return res.status(200).json({ error: 'A lot at once. Try again in a minute.', items: [] });
+  try { res.json(await browse.movies(viewAs(req) || req.query.userId || '', req.query)); } catch (e) { console.warn('[browse]', e.message); res.status(200).json({ error: 'The list could not be loaded just now.', items: [] }); }
+});
+
+// The TV page, the same way, and the series with seasons missing.
+router.get('/shows/genres', async (req, res) => { try { res.json(await browse.genres(isForce(req), 'tv')); } catch (e) { res.status(200).json({ error: e.message, tiles: [], all: browse.TV_GENRES.map(([id, name]) => ({ id, name })) }); } });
+router.get('/shows/top', async (req, res) => { try { const c = await chartOf('tv', isForce(req)); res.json({ source: c.source, ...(await browse.top(viewAs(req) || req.query.userId || '', c.items, null, 'tv')) }); } catch (e) { res.status(200).json({ error: e.message, items: [] }); } });
+router.get('/shows/browse', async (req, res) => {
+  if (!allow(`browse:${req.user?.username || req.user?.plexId || req.ip || 'anon'}`, 90, 60000)) return res.status(200).json({ error: 'A lot at once. Try again in a minute.', items: [] });
+  try { res.json(await browse.shows(viewAs(req) || req.query.userId || '', req.query)); } catch (e) { console.warn('[browse]', e.message); res.status(200).json({ error: 'The list could not be loaded just now.', items: [] }); }
+});
+router.get('/shows/seasons', async (req, res) => { try { res.json(await browse.seasons(viewAs(req) || req.query.userId || '')); } catch (e) { console.warn('[seasons]', e.message); res.status(200).json({ error: 'The seasons could not be read just now.' }); } });
+
+// Only ever the asking person's own (viewAs).
+router.get('/shows/ready', async (req, res) => { try { res.json(await browse.ready(viewAs(req) || req.query.userId || '')); } catch (e) { console.warn('[ready]', e.message); res.status(200).json({ error: 'What you watched could not be read just now.' }); } });
 
 // AI suggestions (60-day default, tunable)
 // Who actually opens AI Suggestions, so the pre-warm (index.js) only spends
@@ -359,7 +381,7 @@ router.post('/ask', async (req, res) => {
 });
 
 router.get('/live/now', async (req, res) => { const c = load(); if (!c.services.tautulli?.url || !c.services.tautulli?.apikey) return res.status(200).json({ error: 'Tautulli not configured', sessions: [] }); try { const data = await tautulli.activity(); await mapLimit(data.sessions, FANOUT, async (s) => { const m = await posterFor(s.grandparent || s.title, s.year, s.type === 'episode' ? 'tv' : (s.type || 'multi')); s.poster = m?.poster || null; s.tmdbId = m?.id || null; s.media = m?.media || (s.type === 'episode' ? 'tv' : 'movie'); s.backdrop = m?.backdrop || null; }); res.json(data); } catch (e) { res.status(200).json({ error: e.message, sessions: [] }); } });
-router.get('/live/stats', async (req, res) => { const c = load(); if (!c.services.tautulli?.url || !c.services.tautulli?.apikey) return res.status(200).json({ error: 'Tautulli not configured' }); const days = [30, 60, 90, 365].includes(Number(req.query.days)) ? Number(req.query.days) : 30; try { const data = await cached(`live:stats:v2:${days}`, TTL_HOUR, async () => { const st = await tautulli.homeStats(days, 10); const enrich = async (rows, media) => { await mapLimit(rows || [], FANOUT, async (r) => { const m = await posterFor(r.name, r.year, media); r.poster = m?.poster || null; r.id = m?.id || null; r.media = m?.media || media; }); return rows; }; await Promise.all([enrich(st.topMovies, 'movie'), enrich(st.topTv, 'tv')]); return st; }, isForce(req)); res.json(data); } catch (e) { res.status(200).json({ error: e.message }); } });
+router.get('/live/stats', async (req, res) => { const c = load(); if (!c.services.tautulli?.url || !c.services.tautulli?.apikey) return res.status(200).json({ error: 'Tautulli not configured' }); const days = [30, 60, 90, 365].includes(Number(req.query.days)) ? Number(req.query.days) : 30; try { const data = await cached(`live:stats:v3:${days}`, TTL_HOUR, async () => { const st = await tautulli.homeStats(days, 10); const enrich = async (rows, media) => { await mapLimit(rows || [], FANOUT, async (r) => { const m = await posterFor(r.name, r.year, media); r.poster = m?.poster || null; r.id = m?.id || null; r.media = m?.media || media; }); return rows; }; await Promise.all([enrich(st.topMovies, 'movie'), enrich(st.topTv, 'tv'), tautulli.addWatchers(st, days).catch((e) => console.warn('[live] who watched is not known:', e.message))]); return st; }, isForce(req)); res.json(data); } catch (e) { res.status(200).json({ error: e.message }); } });
 
 // Live › History and the Stats drill-downs. Admin-only, enforced for every
 // /api/discover/live* path in server/index.js.
@@ -589,7 +611,9 @@ function tmdbDetails(media, id) {
     return hit.promise;
   }
   // Caching the promise also collapses concurrent opens of the same title.
-  const promise = tmdb.details(media, id);
+  // A series needs the episode credits to know who directed it. They are large
+  // (up to ~300KB), so only the directors are kept in memory.
+  const promise = media !== 'tv' ? tmdb.details(media, id) : tmdb.details(media, id, 'aggregate_credits').then(({ aggregate_credits, ...d }) => ({ ...d, series_directors: seriesDirectors(aggregate_credits) }));
   detailCache.set(k, { at: Date.now(), promise });
   promise.catch(() => { if (detailCache.get(k)?.promise === promise) detailCache.delete(k); });
   while (detailCache.size > DETAIL_MAX) detailCache.delete(detailCache.keys().next().value);
@@ -709,6 +733,7 @@ router.get('/:media/:id', async (req, res) => {
       seasons: media === 'tv' ? seasons : undefined,
       collection: d.belongs_to_collection ? { id: d.belongs_to_collection.id, name: d.belongs_to_collection.name, poster: tmdb.img(d.belongs_to_collection.poster_path, 'w500'), backdrop: tmdb.img(d.belongs_to_collection.backdrop_path, 'original') } : null,
       cast: (d.credits?.cast || []).slice(0, 16).map((c) => ({ id: c.id, name: c.name, character: c.character, photo: tmdb.img(c.profile_path, 'w185') })),
+      makers: pickMakers(d, media, { img: tmdb.img }),
       similar: (d.similar?.results || []).slice(0, 20).map(mini),
       recommendations: (d.recommendations?.results || []).slice(0, 20).map(mini)
     });

@@ -150,7 +150,24 @@ export async function webUrl(kind, { tmdbId, tvdbId } = {}) {
   } catch { return null; }
 }
 
+// The seasons of every series in Sonarr: { 'tmdb:1': { 2: [monitored, files, episodes] } }.
+// null when Sonarr is not set up.
+export async function seasonCatalog() {
+  const svc = load().services?.sonarr || {};
+  if (!svc.url || !svc.apikey) return null;
+  return cached('arr:seasons', TTL_HOUR / 4, async () => {
+    const list = await call('sonarr', '/series'), out = {};
+    if (!Array.isArray(list)) throw new Error('sonarr: unexpected /series answer');
+    for (const s of list) {
+      const x = Object.fromEntries((s.seasons || []).map((n) => [n.seasonNumber, [!!n.monitored, Number(n.statistics?.episodeFileCount) || 0, Number(n.statistics?.totalEpisodeCount) || 0]]));
+      if (s.tmdbId) out['tmdb:' + s.tmdbId] = x; if (s.tvdbId) out['tvdb:' + s.tvdbId] = x;
+    }
+    return out;
+  });
+}
+
 export function invalidateCatalog(kind) {
+  if (kind !== 'radarr') del('arr:seasons');
   if (kind) {
     del(`arr:monitored:${kind}`);
   } else {
@@ -337,5 +354,5 @@ export async function sonarrFiles(tmdbId, title) {
   return s ? cached(`arr:files:series:${s.id}`, 600000, async () => (await call('sonarr', `/episodefile?seriesId=${s.id}`)).map((f) => fileId(f.relativePath || f.path, f.size))) : [];
 }
 
-export default { radarrFiles, sonarrFiles, fileId, sonarrSeries, existingSeries, test, qualityProfiles, rootFolders, tags, diskSpace, sanitizeOptions, ensureTag, queue, lookup, add, monitoredCatalog, monitoredSet, isMonitored, webUrl, invalidateCatalog };
+export default { seasonCatalog, radarrFiles, sonarrFiles, fileId, sonarrSeries, existingSeries, test, qualityProfiles, rootFolders, tags, diskSpace, sanitizeOptions, ensureTag, queue, lookup, add, monitoredCatalog, monitoredSet, isMonitored, webUrl, invalidateCatalog };
 

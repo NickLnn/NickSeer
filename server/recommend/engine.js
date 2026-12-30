@@ -73,16 +73,23 @@ export async function getHistory(userId) {
   return { source: first.length ? 'tautulli' : 'none', items: first };
 }
 
+// Their own key for the Plex server, or null.
+export async function tokenOf(userId) {
+  const { name, account, plexId } = personOf(userId);
+  if (!name) return null;
+  // Only a linked account can be the owner: a name alone proves nothing.
+  return plexId && await plex.accountIdFor({ plexId, name }) === 1 ? plex.ownerToken()
+    : account?.plexToken ? plexauth.serverToken(account.plexToken) : null;
+}
+
 // Plex's own "watched" marks for this person and the titles they can open.
 // Exact for the server's owner and for everyone who signed in with Plex.
 // null = cannot be known for this person; throws when it could not be read now.
 export async function getMarks(userId) {
-  const { name, account, plexId } = personOf(userId);
+  const { name } = personOf(userId);
   if (!name || !configured(load().services.plex)) return null;
   return cached(`plex:marks:${name.toLowerCase()}`, 20 * 60 * 1000, async () => {
-    // Only a linked account can be the owner: a name alone proves nothing.
-    const token = plexId && await plex.accountIdFor({ plexId, name }) === 1 ? plex.ownerToken()
-      : account?.plexToken ? await plexauth.serverToken(account.plexToken) : null;
+    const token = await tokenOf(userId);
     return token ? await plex.marksFor(token) : { none: true };
   }).then((m) => (m.none ? null : m));
 }
@@ -680,4 +687,4 @@ function normalize(list) {
   }));
 }
 
-export default { recommend, noteHome, forgetRows, titlesToPick, getSeeds, getHistory, tasteOf, titlesOf, keyIndex, resolveTitle, genreAffinity, getUserGenreAffinity };
+export default { recommend, noteHome, forgetRows, titlesToPick, getSeeds, getHistory, tasteOf, titlesOf, seenIndex, keyIndex, resolveTitle, genreAffinity, getUserGenreAffinity };

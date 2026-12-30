@@ -24,6 +24,30 @@ async function cmd(command, params = {}, timeoutMs = 8000) {
 export async function test() { const d = await cmd('get_server_info'); return { ok: true, server: d?.pms_name }; }
 export const users = () => cmd('get_users');
 
+// Plex number -> name and picture, for the lists that only have the number.
+let faces = null, facesAt = 0;
+const pic = (u) => (/^https:\/\//.test(u || '') ? u : '');
+export async function people() {
+  if (faces && Date.now() - facesAt < 600000) return faces;
+  try { faces = new Map(((await users()) || []).map((u) => [String(u.user_id), { name: u.friendly_name || u.username || String(u.user_id), thumb: pic(u.thumb || u.user_thumb) }])); facesAt = Date.now(); } catch (e) { console.warn('[tautulli] pictures not read:', e.message); }
+  return faces || new Map();
+}
+// Who watched each title of the Stats page, most plays first.
+export function watchersOf(played, who, days, now = Date.now() / 1000) {
+  const from = now - days * 86400, by = new Map();
+  for (const p of played) {
+    if (p.at < from) continue;
+    for (const k of p.ep ? [`k:${p.showKey}`, `t:${p.show}`] : [`k:${p.key}`, `m:${p.title}`]) { if (!by.has(k)) by.set(k, new Map()); by.get(k).set(p.who, (by.get(k).get(p.who) || 0) + 1); }
+  }
+  return (rows, tv) => rows.map((r) => ({ ...r, people: [...(by.get(`k:${r.ratingKey}`) || by.get(`${tv ? 't' : 'm'}:${r.name}`) || [])].sort((a, b) => b[1] - a[1]).map(([id, plays]) => ({ name: who.get(id)?.name || 'Someone', thumb: who.get(id)?.thumb || '', plays })) }));
+}
+export async function addWatchers(st, days) {
+  const [played, who] = await Promise.all([plays(), people()]), add = watchersOf(played, who, days);
+  add(st.topMovies || [], false).forEach((r, i) => { st.topMovies[i].people = r.people; });
+  add(st.topTv || [], true).forEach((r, i) => { st.topTv[i].people = r.people; });
+  return st;
+}
+
 let cachedUserMap = null;
 let lastUserFetch = 0;
 
@@ -115,7 +139,7 @@ export async function activity() {
       const vDec = s.stream_video_decision || s.video_decision || s.transcode_decision;
       const aDec = s.stream_audio_decision || s.audio_decision;
       return {
-        user: s.friendly_name || s.username,
+        user: s.friendly_name || s.username, userThumb: pic(s.user_thumb),
         title: s.full_title || s.title,
         grandparent: s.grandparent_title || '',
         parentTitle: s.parent_title || '',
@@ -307,7 +331,7 @@ export async function historyQuery({ days = 30, userId, ratingKey, showKey, medi
   if (media === 'movie' || media === 'episode') params.media_type = media;
   if (DECISIONS.has(decision)) params.transcode_decision = decision;
   const data = await cmd('get_history', params);
-  const rows = (data?.data || []).map(historyRow);
+  const who = await people(), rows = (data?.data || []).map((r) => ({ ...historyRow(r), thumb: who.get(String(r.user_id))?.thumb || '' }));
   for (const r of rows) if (isPublicIp(r.ip)) { if (rowIps.size >= 5000) rowIps.delete(rowIps.keys().next().value); rowIps.set(String(r.rowId), r.ip); }
   return { total: num(data?.recordsFiltered), rows };
 }
@@ -352,7 +376,7 @@ export async function playDetail(rowId) {
 export async function userList() {
   const list = (await users()) || [];
   return list.filter((u) => Number(u.user_id) > 0 && u.is_active !== 0)
-    .map((u) => ({ id: u.user_id, name: u.friendly_name || u.username || String(u.user_id) }))
+    .map((u) => ({ id: u.user_id, name: u.friendly_name || u.username || String(u.user_id), thumb: pic(u.thumb || u.user_thumb) }))
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
@@ -362,7 +386,7 @@ export async function homeStats(days = 30, count = 10) {
   const list = Array.isArray(data) ? data : (data?.rows || []);
   const byId = {}; for (const b of list) byId[b.stat_id] = b.rows || [];
   const mapTitle = (rows) => (rows || []).map((r) => ({ name: r.title, total: r.total_plays || r.total_duration || 0, year: r.year, ratingKey: r.rating_key, thumb: r.thumb || '', kind: 'title' }));
-  const mapUser = (rows) => (rows || []).map((r) => ({ name: r.friendly_name || r.user, total: r.total_plays || r.total_duration || 0, thumb: r.user_thumb || '', userId: r.user_id, kind: 'user' }));
+  const mapUser = (rows) => (rows || []).map((r) => ({ name: r.friendly_name || r.user, total: r.total_plays || r.total_duration || 0, thumb: r.user_thumb || '', userId: r.user_id, seconds: num(r.total_duration), kind: 'user' }));
   const mapPlatform = (rows) => (rows || []).map((r) => ({ name: r.platform || r.title || '?', total: r.total_plays || r.total_duration || 0, kind: 'platform' }));
   return {
     days,
@@ -375,4 +399,4 @@ export async function homeStats(days = 30, count = 10) {
   };
 }
 
-export default { plays, test, users, resolveUserId, history, historyDays, activity, homeStats, historyQuery, summarize, playDetail, userList };
+export default { people, addWatchers, plays, test, users, resolveUserId, history, historyDays, activity, homeStats, historyQuery, summarize, playDetail, userList };

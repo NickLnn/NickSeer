@@ -33,12 +33,16 @@
   <link rel="preload" href="/fonts/geist-latin.woff2?v=1" as="font" type="font/woff2" crossorigin />
   <link rel="stylesheet" href="/css/fonts.css?v=20261228_1600" />
   <link rel="stylesheet" href="/css/styles.css?v=20261101_1700" />
-  <link rel="stylesheet" href="/css/enhance.css?v=20261228_2300" />
+  <link rel="stylesheet" href="/css/enhance.css?v=20261229_2330" />
   <link rel="stylesheet" href="/css/theme.css?v=20261002_0215" />
   <link rel="stylesheet" href="/css/look.css?v=20261228_1900" />
-  <link rel="stylesheet" href="/css/pages.css?v=20261229_2200" />
+  <link rel="stylesheet" href="/css/pages.css?v=20261230_1800" />
   <!-- Settings › General › Design. app.js keeps this in step with the server. -->
-  <script>try { if (localStorage.getItem('ns_look') === 'classic') document.documentElement.classList.remove('ns-look'); } catch (e) { /* new design */ }</script>
+  <script>try { if (localStorage.getItem('ns_look') === 'classic') document.documentElement.classList.remove('ns-look'); } catch (e) { /* new design */ }
+  // The menu on the left (sidenav.js): open or icons only, before the first paint.
+  // On top instead, for who chose that (ns_menu: one answer per person on this device).
+  try { var m = JSON.parse(localStorage.getItem('ns_menu') || '{}'), p = JSON.parse(localStorage.getItem('nickseer_profile') || '{}'); if (m[String((p && p.name) || '').toLowerCase()] === 'top') document.documentElement.dataset.menu = 'top'; } catch (e) { /* on the left */ }
+  try { document.documentElement.dataset.side = innerWidth < 1100 ? 'shut' : localStorage.getItem('ns_side') || (innerWidth < 1400 ? 'shut' : 'open'); } catch (e) { document.documentElement.dataset.side = 'open'; }</script>
 </head>
 <body>
   <div id="ambient" class="ambient"></div>
@@ -50,27 +54,30 @@
         <span class="brand-mark" aria-hidden="true"></span>
         <span class="brand-text">NickSeer</span>
       </div>
+      <button id="sideBtn" class="side-btn" type="button" data-nav aria-label="Close menu" aria-expanded="true" aria-controls="sideNav"><svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
     </div>
-    <nav class="nav-links">
-      <button class="nav-link active" data-nav data-view="home">Home</button>
-      <button class="nav-link" data-nav data-view="movies">Movies</button>
-      <button class="nav-link" data-nav data-view="shows">TV</button>
-      <button class="nav-link" data-nav data-view="ai">AI Suggestions</button>
-      <button class="nav-link" data-nav data-view="streaming">Streaming</button>
-      <button class="nav-link" data-nav data-view="new">New</button>
-      <button class="nav-link" data-nav data-view="boxoffice">Box Office</button>
-      <button class="nav-link" data-nav data-view="coming">Coming Soon</button>
-      <button class="nav-link" data-nav data-view="live">Live Streaming</button>
-      <button class="nav-link" data-nav data-view="library" style="display:none">Library</button>
-      <button class="nav-link" data-nav data-view="status">Downloads</button>
-      <button class="nav-link" data-nav data-view="info">Info</button>
-      <button class="nav-link" data-nav data-view="requests" style="display:none">Requests</button>
+    <nav class="nav-links" id="sideNav" aria-label="Pages">
+      <button class="nav-link active" data-nav data-view="home"><svg class="ni" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 11 12 4l8 7v8.5a.5.5 0 0 1-.5.5H15v-6H9v6H4.500a.5.5 0 0 1-.5-.5z"/></svg><span>Home</span></button>
+      <button class="nav-link" data-nav data-view="movies"><svg class="ni" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M8 5v14M16 5v14M3.5 12h17M3.5 8.500H8M3.5 15.500H8M16 8.500h4.500M16 15.500h4.5"/></svg><span>Movies</span></button>
+      <button class="nav-link" data-nav data-view="shows"><svg class="ni" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="12" rx="2"/><path d="M8.5 20.500h7"/></svg><span>TV</span></button>
+      <button class="nav-link" data-nav data-view="ai"><svg class="ni" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4.500l1.8 5.2 5.2 1.8-5.2 1.800L12 18.500l-1.8-5.200L5 11.500l5.2-1.800z"/></svg><span>AI Suggestions</span></button>
+      <i class="nav-sep" aria-hidden="true"></i>
+      <button class="nav-link" data-nav data-view="streaming"><svg class="ni" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M10 8.800v6.400l5-3.200z"/></svg><span>Streaming</span></button>
+      <button class="nav-link" data-nav data-view="new"><svg class="ni" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="5.5" width="16" height="14.5" rx="2"/><path d="M4 10h16M8.5 3.500v4M15.5 3.500v4"/></svg><span>New</span></button>
+      <button class="nav-link" data-nav data-view="boxoffice"><svg class="ni" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h16M6.5 20v-6M12 20V5M17.5 20v-9"/></svg><span>Box Office</span></button>
+      <button class="nav-link" data-nav data-view="coming"><svg class="ni" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.500V12l3 2"/></svg><span>Coming Soon</span></button>
+      <i class="nav-sep" aria-hidden="true"></i>
+      <button class="nav-link" data-nav data-view="live"><svg class="ni" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="2.2"/><path d="M7.7 7.700a6 6 0 0 0 0 8.600M16.3 7.700a6 6 0 0 1 0 8.600M5 5a10 10 0 0 0 0 14M19 5a10 10 0 0 1 0 14"/></svg><span>Live Streaming</span><em class="nav-n" data-n="live" hidden></em></button>
+      <button class="nav-link" data-nav data-view="library" style="display:none"><svg class="ni" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4.500v15M9.5 4.500v15M13.5 5.200l5 14"/></svg><span>Library</span></button>
+      <button class="nav-link" data-nav data-view="status"><svg class="ni" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7.5 11 12 15.5 16.5 11M5 20h14"/></svg><span>Downloads</span></button>
+      <button class="nav-link" data-nav data-view="info"><svg class="ni" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5.500M12 7.800v.1"/></svg><span>Info</span></button>
+      <button class="nav-link" data-nav data-view="requests" style="display:none"><svg class="ni" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 13.5 6.5 5h11l2.5 8.500V19H4zM4 13.500h5l1 2.500h4l1-2.500h5"/></svg><span>Requests</span><em class="nav-n" data-n="requests" hidden></em></button>
     </nav>
     <div class="topbar-right">
       <div class="search-box"><input id="search" type="search" placeholder="Search movies, TV, actors, directors…" data-nav autocomplete="off" /></div>
       <button id="refreshBtn" class="icon-btn" data-nav title="Refresh now" aria-label="Refresh">⟳</button>
       <button id="profileBtn" class="profile-btn" data-nav title="Profile"><span id="profileInitial">N</span></button>
-      <button id="settingsBtn" class="icon-btn" data-nav title="Settings" aria-label="Settings">⚙</button>
+      <button id="settingsBtn" class="icon-btn" data-nav title="Settings" aria-label="Settings"><span class="gl">⚙</span><svg class="ni" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg></button>
     </div>
   </header>
 
@@ -157,17 +164,18 @@
   <script type="module" src="/js/nav.js"></script>
   <script type="module" src="/js/settings.js"></script>
   <script type="module" src="/js/app.js"></script>
-  <script type="module" src="/js/collections.js?v=20261228_1500"></script>
+  <script type="module" src="/js/collections.js?v=20261230_1600"></script>
   <script type="module" src="/js/logo.js?v=20261109_2400"></script>
   <script type="module" src="/js/brands.js?v=20261109_2100"></script>
-  <script type="module" src="/js/menu.js?v=20261229_1400"></script>
-  <script type="module" src="/js/more.js?v=20261229_1400"></script>
+  <script type="module" src="/js/menu.js?v=20261230_1600"></script>
+  <script type="module" src="/js/more.js?v=20261230_1600"></script>
+  <script type="module" src="/js/sidenav.js?v=20261230_1600"></script>
   <script type="module" src="/js/plexcard.js?v=20261226_2130"></script>
   <script type="module" src="/js/stats.js?v=20261226_2130"></script>
-  <script type="module" src="/js/live.js?v=20261226_2130"></script>
+  <script type="module" src="/js/live.js?v=20261230_1600"></script>
   <script type="module" src="/js/libinfo.js?v=20261226_2130"></script>
   <script type="module" src="/js/info.js?v=20261226_2130"></script>
-  <script type="module" src="/js/library.js?v=20261229_0300"></script>
+  <script type="module" src="/js/library.js?v=20261230_1600"></script>
   <script type="module" src="/js/report.js?v=20261229_0100"></script>
   <script type="module" src="/js/year.js?v=20261229_0200"></script>
   <script type="module" src="/js/settings-ai.js?v=20261228_1900"></script>

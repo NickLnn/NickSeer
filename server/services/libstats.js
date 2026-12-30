@@ -52,7 +52,7 @@ export function build({ sections, movies, shows, episodes }, plays, now = Date.n
   const files = new Map(), byName = new Map();
   const empty = () => ({ plays: 0, finished: 0, seconds: 0, last: 0, first: 0, people: new Map() });
   // What one person did with one file. ticked: marked as watched, not played.
-  const note = (f, who, x) => { const o = f.people.get(who) || { who, plays: 0, seconds: 0, last: 0, done: false, ticked: false }; o.plays += x.plays || 0; o.seconds += x.seconds || 0; o.last = Math.max(o.last, x.last || 0); o.done ||= !!x.done; o.ticked ||= !!x.ticked; f.people.set(who, o); };
+  const note = (f, who, x) => { const o = f.people.get(who) || { who, plays: 0, seconds: 0, last: 0, percent: 0, done: false, ticked: false }; o.percent = Math.max(o.percent, x.percent || 0); o.plays += x.plays || 0; o.seconds += x.seconds || 0; o.last = Math.max(o.last, x.last || 0); o.done ||= !!x.done; o.ticked ||= !!x.ticked; f.people.set(who, o); };
   const showOf = new Map(shows.map((s) => [s.key, s]));
   for (const m of movies) { const f = { ...m, ...empty() }; files.set(m.key, f); byName.set(`m:${norm(m.title)}:${m.year || ''}`, f); }
   for (const e of episodes) { const f = { ...e, ep: true, ...empty() }; files.set(e.key, f); byName.set(`e:${norm(showOf.get(e.showKey)?.title)}:${e.season}:${e.episode}`, f); }
@@ -63,7 +63,7 @@ export function build({ sections, movies, shows, episodes }, plays, now = Date.n
     if (p.ticked) { f.marked = Math.max(f.marked, 1); f.markedAt = Math.max(f.markedAt, p.at); note(f, p.who, { ticked: true, done: true, last: p.at }); continue; }
     f.seconds += p.seconds || (p.from === 'plex' ? f.minutes * 60 : 0);
     if (!p.done && p.percent < OPENED) continue;
-    f.plays += 1; note(f, p.who, { plays: 1, done: p.done, last: p.at, seconds: p.seconds || (p.from === 'plex' ? f.minutes * 60 : 0) });
+    f.plays += 1; note(f, p.who, { plays: 1, percent: p.percent, done: p.done, last: p.at, seconds: p.seconds || (p.from === 'plex' ? f.minutes * 60 : 0) });
     if (p.done) f.finished += 1;
     f.last = Math.max(f.last, p.at); f.first = f.first ? Math.min(f.first, p.at) : p.at;
   }
@@ -76,8 +76,8 @@ export function build({ sections, movies, shows, episodes }, plays, now = Date.n
   const watchersOf = (list) => {
     const m = new Map();
     for (const f of list) for (const p of f.people.values()) {
-      const o = m.get(p.who) || { who: p.who, plays: 0, seconds: 0, last: 0, episodes: 0 };
-      o.plays += p.plays; o.seconds += p.seconds; o.last = Math.max(o.last, p.last); o.episodes += p.done ? 1 : 0; m.set(p.who, o);
+      const o = m.get(p.who) || { who: p.who, plays: 0, seconds: 0, last: 0, episodes: 0, percent: 0 };
+      o.plays += p.plays; o.seconds += p.seconds; o.last = Math.max(o.last, p.last); o.episodes += p.done ? 1 : 0; o.percent = Math.max(o.percent, p.percent); m.set(p.who, o);
     }
     return [...m.values()].sort((a, b) => b.seconds - a.seconds || b.episodes - a.episodes || b.last - a.last);
   };
@@ -137,6 +137,31 @@ export function query(lib, q = {}, now = Date.now() / 1000) {
   return { ...total(l), spare: l.reduce((a, i) => a + (i.spare || 0), 0), from, items: part };
 }
 
+// Started and not finished, one line per person. A movie: opened, not watched to the
+// end. A series: at least one episode played, and episodes on Plex not seen yet.
+// Somebody who only ticked episodes off never started watching here.
+export const isOpen = (i, w) => w.plays > 0 && (i.media === 'tv' ? w.episodes < i.episodes : !w.episodes && w.percent >= OPENED);
+export function unfinished(lib, q = {}, now = Date.now() / 1000) {
+  const when = q.when === '30' ? (w) => now - w.last <= 30 * DAY : q.when === 'old' ? (w) => now - w.last > 6 * MONTH : () => true;
+  const all = lib.items.filter((i) => !['movie', 'tv'].includes(q.media) || i.media === q.media).map((i) => ({ i, l: i.watchers.filter((w) => isOpen(i, w) && when(w)) })).filter((x) => x.l.length);
+  const nameOf = (w) => lib.faces?.get(w.who)?.name || 'Someone', people = new Map();
+  for (const { l } of all) for (const w of l) { const o = people.get(w.who) || { name: nameOf(w), thumb: lib.faces?.get(w.who)?.thumb || '', n: 0 }; o.n++; people.set(w.who, o); }
+  const mine = q.person ? all.map((x) => ({ ...x, l: x.l.filter((w) => nameOf(w) === q.person) })).filter((x) => x.l.length) : all;
+  const last = (x) => Math.max(...x.l.map((w) => w.last)), far = (x) => Math.max(...x.l.map((w) => (x.i.media === 'tv' ? w.episodes / x.i.episodes : w.percent / 100)));
+  mine.sort((a, b) => (q.sort === 'near' ? far(b) - far(a) : q.sort === 'long' ? last(a) - last(b) : last(b) - last(a)) || a.i.title.localeCompare(b.i.title));
+  const from = Math.max(0, Math.floor(Number(q.from) || 0));
+  return {
+    n: mine.length, all: all.length, from, people: [...people.values()].sort((a, b) => b.n - a.n || a.name.localeCompare(b.name)),
+    items: mine.slice(from, from + 24).map(({ i, l }) => ({ key: i.key, id: i.id, media: i.media, title: i.title, year: i.year, minutes: i.minutes, episodes: i.episodes, people: named(l.sort((a, b) => b.last - a.last), lib.faces).map((w) => ({ name: w.name, thumb: w.thumb, last: w.last, ...(i.media === 'tv' ? { episodes: w.episodes } : { percent: Math.min(99, Math.round(w.percent)) }) })) }))
+  };
+}
+// Who watched the most, for the first page.
+export function viewers(lib) {
+  const m = new Map();
+  for (const i of lib.items) for (const w of i.watchers) { const o = m.get(w.who) || { who: w.who, seconds: 0, movies: 0, episodes: 0, last: 0 }; o.seconds += w.seconds; o.last = Math.max(o.last, w.last); if (i.media === 'tv') o.episodes += w.episodes; else o.movies += w.episodes ? 1 : 0; m.set(w.who, o); }
+  return named([...m.values()].filter((p) => p.seconds > 0).sort((a, b) => b.seconds - a.seconds), lib.faces);
+}
+
 export function overview(lib, now = Date.now() / 1000) {
   const { items, files } = lib, movies = items.filter((i) => i.media === 'movie'), series = items.filter((i) => i.media === 'tv');
   const split = (key) => { const m = new Map(); for (const f of files) { const x = m.get(f[key]) || { name: f[key], n: 0, size: 0 }; x.n++; x.size += f.size; m.set(f[key], x); } return [...m.values()].sort((a, b) => b.size - a.size); };
@@ -153,7 +178,7 @@ export function overview(lib, now = Date.now() / 1000) {
     never: total(items.filter(FILTERS.never)), idle: total(items.filter((i) => isIdle(i, 12, now))), versions: { n: items.filter(FILTERS.versions).length, size: items.reduce((a, i) => a + (i.spare || 0), 0) },
     seconds: items.reduce((a, i) => a + i.seconds, 0), growth, quality: split('res'), codecs: split('codec').slice(0, 6),
     genres: [...genres.values()].sort((a, b) => b.seconds - a.seconds).slice(0, 10),
-    sections: lib.sections, playsSince: lib.playsSince, at: lib.at, missing: lib.missing
+    people: viewers(lib).slice(0, 8), sections: lib.sections, playsSince: lib.playsSince, at: lib.at, missing: lib.missing
   };
 }
 
@@ -223,9 +248,20 @@ export async function titles(q) {
   });
   return out;
 }
+export async function open(q) {
+  const out = unfinished(await library(), q);
+  out.items = await mapLimit(out.items, 8, async (i) => { const b = i.id ? await briefOf(i.media, i.id).catch(() => null) : null; return { ...i, poster: tmdb.img(b?.poster_path, 'w342'), backdrop: tmdb.img(b?.backdrop_path, 'w780') }; });
+  return out;
+}
+// Who finished which film of a collection: { 603: [{ name, thumb }] }.
+export async function watchedBy(ids) {
+  const lib = await library(), out = {};
+  for (const i of lib.items) if (i.media === 'movie' && ids.has(Number(i.id))) out[i.id] = named(i.watchers.filter((w) => w.episodes), lib.faces).map(({ name, thumb }) => ({ name, thumb }));
+  return out;
+}
 export async function title(key) {
   const lib = await library(), i = lib.items.find((x) => x.key === String(key));
   if (!i) throw new Error('Not in the library any more');
   return { ...await withOwner(i), watchers: named(i.watchers, lib.faces), idleSince: idleSince(i), hoursPerGb: perGb(i) };
 }
-export default { library, titles, title, overview, query, build, mergePlays };
+export default { library, titles, title, open, unfinished, watchedBy, viewers, overview, query, build, mergePlays };

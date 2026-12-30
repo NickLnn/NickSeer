@@ -70,6 +70,12 @@ export async function lookup(media, id) {
   });
 }
 
+// For filters over many titles: IMDb's own file only, never a key with a daily limit.
+export async function scoreOf(media, id) {
+  media = kindOf(media);
+  try { const x = await imdbIdFor(media, id); return (x && await imdbdata.lookup(x)) || null; } catch { return null; }
+}
+
 // --- lists ---------------------------------------------------------------------
 // Every list a page can answer with, and what its titles are when they don't say.
 const LISTS = { items: '', results: '', titles: '', films: 'movie', parts: 'movie', movies: 'movie', tv: 'tv', similar: '', recommendations: '', knownFor: '', crewKnownFor: '', inLibrary: '' };
@@ -103,4 +109,4 @@ export function attach(o) {
   } catch { return o; }
 }
 
-export default { known, lookup, attach, keyOf };
+export default { known, lookup, scoreOf, attach, keyOf };

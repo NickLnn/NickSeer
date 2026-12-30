@@ -1,4 +1,5 @@
 import { escHTML } from './util.js';
+import { collectionSheet } from './movies.js';
 import { simpleRequestHtml, wireSimpleRequest } from './reqquality.js';
 // collections.js — Franchise & Movie Collections Sub-Tab and Modal for NickSeer.
 // Identifies incomplete franchises in user's library and allows one-click batch requesting with profile/folder selection.
@@ -310,7 +311,8 @@ export async function openCollectionRequestModal(col) {
       toast(`Successfully requested all ${res.requestedCount} movies for ${col.name}!`);
       
       const modal = document.getElementById('modalCard');
-      if (modal) {
+      // The new window follows 'ns:requested' above by itself.
+      if (modal && !modal.querySelector('.cs')) {
         modal.querySelectorAll('.btn-part-req').forEach(b => {
           b.parentElement.innerHTML = `<span class="col-part-pill pending">Requested</span>`;
         });
@@ -355,6 +357,15 @@ export async function openCollectionModal(collectionId, name = '') {
   }
 
   self.name = col.name;   // for the Back button of a film opened from here
+  if (sheet && sheet.classic && !sheet.classic()) {
+    collectionSheet(cardEl, col, {
+      close, requestAll: openCollectionRequestModal, request: (c) => window.openRequestModal?.(c), open: (c) => window.openDetail?.(c),
+      people: (ids) => (sheet.isAdmin?.() && ids.length ? api(`/api/library/watched-by?ids=${ids.join(',')}`).then((d) => d.people || null) : Promise.resolve(null))
+    });
+    sheet.back(cardEl);
+    sheet.settle(cardEl);
+    return;
+  }
   const parts = Array.isArray(col.parts) ? col.parts : [];
   const total = typeof col.total === 'number' ? col.total : parts.length;
   const owned = typeof col.owned === 'number' ? col.owned : parts.filter(p => p.inLibrary).length;

@@ -227,6 +227,25 @@ await test('a token for a deleted user is rejected', () => {
   assert.strictEqual(auth.verifyToken(t), null, 'deleted user token still valid');
 });
 
+await test('admin hands a device over: an ordinary session, nothing of the admin in it', async () => {
+  update({ auth: { enabled: true, users: [{ username: 'alice', role: 'admin', tokenVersion: 0 }, { username: 'bob', role: 'user', tokenVersion: 0 }] } });
+  const mini = (await import('../server/mini.js')).default, app = mini();
+  app.use(mini.json()); app.use('/a', (await import('../server/routes/auth.js')).default);
+  let srv; await new Promise((r) => { srv = app.listen(0, r); });
+  const ask = (token, body) => fetch(`http://127.0.0.1:${srv.address().port}/a/act-as`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: JSON.stringify(body) }).then((r) => r.json());
+  try {
+    const admin = auth.makeToken({ username: 'alice', role: 'admin' }), user = auth.makeToken({ username: 'bob', role: 'user' });
+    const stay = await ask(admin, { username: 'bob', stay: true });
+    assert.deepStrictEqual(auth.verifyToken(stay.token), { username: 'bob', role: 'user' });
+    assert.ok(!JSON.stringify(stay).includes('alice') && !Buffer.from(stay.token.split('.')[0], 'base64url').toString().includes('alice'));
+    const look = await ask(admin, { username: 'bob' });
+    assert.equal(auth.verifyToken(look.token).actingAdmin, 'alice');
+    assert.ok(!(await ask(user, { username: 'bob', stay: true })).ok, 'a normal user');
+    assert.ok(!(await ask(look.token, { username: 'bob', stay: true })).ok, 'a view-as session');
+    assert.ok(!(await ask(admin, { username: 'alice', stay: true })).ok, 'an admin account');
+  } finally { srv.closeAllConnections?.(); srv.close(); }
+});
+
 await test('malformed tokens are rejected without throwing', () => {
   for (const bad of ['', 'nodot', 'a.b', '..', null, undefined, 12345, 'x.'.repeat(50)]) {
     assert.strictEqual(auth.verifyToken(bad), null, `accepted: ${String(bad).slice(0, 20)}`);
@@ -359,6 +378,31 @@ await test('malformed tokens are rejected without throwing', () => {
   await test('twoPhase working keys stay out of the disk snapshot', async () => {
     const snap = cache.snapshot() || '';
     assert.ok(!snap.includes('quick:tp:'), 'quick: working entries were persisted');
+  });
+}
+
+// --- Directors under the cast ------------------------------------------------
+{
+  const { pickMakers, seriesDirectors, buildPersonView } = await import('../server/services/personview.js');
+  const crew = (id, name, job) => ({ id, name, job, profile_path: null });
+  const ep = (id, name, ...jobs) => ({ id, name, jobs: jobs.map(([job, episode_count]) => ({ job, episode_count })) });
+  await test('a film lists its directors and nobody else from the crew', () => {
+    const r = pickMakers({ credits: { crew: [crew(1, 'A', 'Director'), crew(2, 'B', 'Producer'), crew(3, 'C', 'Director of Photography'), crew(4, 'D', 'Director'), crew(1, 'A', 'Director')] } }, 'movie');
+    assert.deepEqual(r.map((p) => [p.name, p.character]), [['A', 'Director'], ['D', 'Director']]);
+    assert.deepEqual(pickMakers({}, 'movie'), []); assert.deepEqual(pickMakers({}, 'tv'), []);
+  });
+  await test('a series lists creators, then who directed most episodes, each once', () => {
+    const series_directors = seriesDirectors({ crew: [ep(5, 'One', ['Director', 1]), ep(6, 'Both', ['Director', 4], ['Writer', 9]), ep(7, 'Most', ['Director', 6]), ep(8, 'Writer', ['Writer', 20])] });
+    const r = pickMakers({ created_by: [{ id: 6, name: 'Both' }, { id: 9, name: 'Maker' }], series_directors }, 'tv');
+    assert.deepEqual(r.map((p) => [p.name, p.character]), [['Both', 'Creator, 4 episodes'], ['Maker', 'Creator'], ['Most', '6 episodes'], ['One', '1 episode']]);
+    assert.deepEqual(seriesDirectors(null), []);
+  });
+  await test('a director is known for films directed before films only produced', () => {
+    const c = (id, job, vote_average, o = {}) => ({ id, job, media_type: 'movie', title: 'T' + id, poster_path: '/p', vote_count: 9000, vote_average, release_date: '2001-01-01', ...o });
+    const v = buildPersonView({ id: 1, name: 'A B', known_for_department: 'Directing', combined_credits: { cast: [], crew: [c(1, 'Executive Producer', 8.5), c(2, 'Producer', 7), c(2, 'Writer', 7), c(2, 'Director', 7), c(3, 'Director', 6, { release_date: '2099-01-01' }), c(4, 'Director', 6.5)] } }, { today: '2026-12-30' });
+    assert.deepEqual(v.crewKnownFor.map((k) => k.id), [2, 4, 3, 1]);
+    assert.equal(v.crewKnownFor[0].job, 'Director · Writer');
+    assert.deepEqual(v.directed.map((k) => k.id).sort(), [2, 4]);
   });
 }
 
@@ -1542,6 +1586,97 @@ await test('malformed tokens are rejected without throwing', () => {
     assert.ok(L.tickedOff(eps).every((p) => p.ticked)); assert.ok(!L.tickedOff(eps.slice(0, 2)).some((p) => p.ticked));
     const lib = L.build({ sections: [], movies: [], shows: [{ key: 's', title: 'Lost', year: 2004, section: 'TV', genres: [] }], episodes: eps.map((p, i) => file(p.key, p.title, { showKey: 's', season: 1, episode: i + 1 })) }, L.mergePlays([], eps), now);
     const s = lib.items[0]; assert.equal(s.seconds, 0); assert.equal(s.watchedEpisodes, 4); assert.equal(s.byMark, true); assert.equal(L.query(lib, { show: 'never' }, now).n, 0);
+  });
+  await test('not finished: one line per person, only what was really started', () => {
+    const w = (who, last, x) => ({ who, plays: 1, seconds: 600, episodes: 0, percent: 0, last, ...x });
+    assert.equal(L.isOpen({ media: 'movie' }, w('1', now, { percent: 40 })), true); assert.equal(L.isOpen({ media: 'movie' }, w('1', now, { percent: 5 })), false, 'opened by accident');
+    assert.equal(L.isOpen({ media: 'movie' }, w('1', now, { percent: 100, episodes: 1 })), false); assert.equal(L.isOpen({ media: 'tv', episodes: 8 }, w('1', now, { episodes: 8 })), false); assert.equal(L.isOpen({ media: 'tv', episodes: 8 }, w('1', now, { episodes: 0, plays: 0 })), false);
+    const it = (key, media, title, watchers) => ({ key, media, title, minutes: 100, episodes: media === 'tv' ? 10 : 1, watchers });
+    const lib = { faces: new Map([['1', { name: 'Ann', thumb: 'https://x/a' }], ['2', { name: 'Bo', thumb: '' }]]), items: [it('a', 'movie', 'Heat', [w('1', now - day, { percent: 40 }), w('2', now - 9 * day, { percent: 100, episodes: 1 })]), it('b', 'tv', 'Lost', [w('1', now - 300 * day, { episodes: 9 }), w('2', now - 2 * day, { episodes: 2 })]), it('c', 'movie', 'Done', [w('2', now, { percent: 100, episodes: 1 })])] };
+    const u = (q) => L.unfinished(lib, q, now), t = (q) => u(q).items.map((i) => i.title);
+    assert.deepEqual(t({}), ['Heat', 'Lost']); assert.deepEqual(u({}).items[0].people.map((p) => p.name), ['Ann'], 'who finished it is not listed'); assert.deepEqual(u({}).people.map((p) => [p.name, p.n]), [['Ann', 2], ['Bo', 1]]);
+    assert.deepEqual(t({ person: 'Bo' }), ['Lost']); assert.deepEqual(u({ person: 'Bo' }).items[0].people.map((p) => p.name), ['Bo']); assert.equal(u({ person: 'Bo' }).people.length, 2, 'the others stay to pick from');
+    assert.deepEqual(t({ media: 'movie' }), ['Heat']); assert.deepEqual(t({ when: 'old' }), ['Lost']); assert.deepEqual(u({ when: 'old' }).items[0].people.map((p) => p.name), ['Ann']); assert.deepEqual(t({ sort: 'near' }), ['Lost', 'Heat']); assert.deepEqual(t({ from: 5 }), []);
+    assert.ok(!JSON.stringify(u({})).includes('"who"'), 'no account numbers');
+  });
+  await test('live stats: who watched each title, also when the file has a new number', async () => {
+    const { watchersOf } = await import('../server/services/tautulli.js');
+    const p = (who, key, title, at = now - day, x = {}) => ({ who, key, title, at, ep: false, ...x });
+    const add = watchersOf([p('1', '5', 'Heat'), p('1', '5', 'Heat'), p('2', '5', 'Heat'), p('2', '9', 'Dune'), p('1', '7', 'Old', now - 90 * day), p('3', 'e1', 'Pilot', now - day, { ep: true, showKey: 's', show: 'Lost' })], new Map([['1', { name: 'Ann', thumb: '' }], ['2', { name: 'Bo', thumb: '' }]]), 30, now);
+    assert.deepEqual(add([{ ratingKey: '5', name: 'Heat' }, { ratingKey: '88', name: 'Dune' }, { ratingKey: '7', name: 'Old' }], false).map((r) => r.people.map((x) => [x.name, x.plays])), [[['Ann', 2], ['Bo', 1]], [['Bo', 1]], []]);
+    assert.deepEqual(add([{ ratingKey: 's', name: 'Lost' }], true)[0].people.map((x) => x.name), ['Someone']);
+  });
+  await test('movies page: filters, totals and "seen" are only the asking person\'s', async () => {
+    const B = await import('../server/services/browse.js'), tmdb = (await import('../server/services/tmdb.js')).default, cache = await import('../server/lib/cache.js');
+    const c = (q) => B.clean(q);
+    assert.deepEqual([c({ genre: 'x' }).genre, c({ genre: '28' }).genre, c({ show: 'other' }).show, c({ imdb: 99 }).imdb, c({ imdb: '7.4' }).imdb, c({ length: 5 }).length, c({ page: -3 }).page, c({ sort: 'a;b' }).sort], [0, 28, 'all', 0, 7.5, 0, 1, 'pop']);
+    assert.deepEqual([c({ from: 2010, to: 1990 }).from, c({ from: 2010, to: 1990 }).to], [1990, 2010]);
+    const real = tmdb.discover; let asked = [];
+    tmdb.discover = async (m, p) => { asked.push([m, p]); return { total_pages: 2, total_results: 40, results: Array.from({ length: 20 }, (_, i) => ({ id: p.page * 100 + i, title: 'T' + i, poster_path: '/p', release_date: '2001-01-01', vote_average: 7 })) }; };
+    const who = { mixed: false, owned: (x) => x.id % 2 === 0, seenIt: (x) => x.id % 5 === 0, finished: (x) => x.id % 5 === 0, entryOf: () => null, visible: () => true, map: {} };
+    try {
+      cache.clear(); const a = await B.movies('ann', { genre: 18 }, who); assert.equal(a.items.length, 40); assert.equal(a.total, 40); assert.equal(a.next, null); assert.equal(asked[0][0], 'movie'); assert.equal(asked[0][1].with_genres, 18);
+      const n = await B.movies('ann', { show: 'new' }, who); assert.ok(n.items.every((x) => !x.inLibrary)); assert.equal(n.total, null, 'no made-up number');
+      const un = await B.movies('ann', { show: 'unseen' }, who); assert.ok(un.items.every((x) => x.id % 5)); assert.ok((await B.movies('bo', { show: 'unseen' }, { ...who, seenIt: () => false })).items.some((x) => x.id % 5 === 0), 'another person, another answer');
+      const top = await B.top('ann', [{ id: 10, title: 'A', year: '1999' }, { id: 11, title: 'B', year: '1999' }], who); assert.deepEqual([top.have, top.seen, top.items[0].seen, top.items[1].seen], [1, 1, true, false]);
+      assert.equal((await B.top('x', [{ id: 10, title: 'A' }], { ...who, mixed: true })).seen, null, 'nobody chosen: no number');
+    } finally { tmdb.discover = real; cache.clear(); }
+  });
+  await test('ready to watch: each person their own, from their plays and their own marks only', async () => {
+    const plex = (await import('../server/services/plex.js')).default, tautulli = (await import('../server/services/tautulli.js')).default, B = await import('../server/services/browse.js'), W = (await import('../server/services/watched.js')).default, tmdb = (await import('../server/services/tmdb.js')).default;
+    const { save, load } = await import('../server/config.js'), cache = await import('../server/lib/cache.js'), before = structuredClone(load());
+    const keep = [plex.episodes, plex.plays, plex.accountIdFor, tmdb.brief], tokens = [];
+    const ep = (key, showKey, show, season, episode, seen) => ({ key, showKey, seasonKey: showKey + season, show, season, episode, added: 5, seen: !!seen });
+    // The server owner has seen every episode; that must never show for anybody else.
+    plex.episodes = async (token) => { tokens.push(token || null); return [ep('1', 'a', 'Lost', 1, 1, token), ep('2', 'a', 'Lost', 1, 2, token), ep('3', 'a', 'Lost', 2, 1, token), ep('4', 'b', 'Dark', 1, 1, token), ep('9', 'b', 'Dark', 0, 1, token)]; };
+    plex.accountIdFor = async ({ name }) => ({ own: 1, ann: 7, bo: 8 }[name] ?? null);
+    plex.plays = async (who) => (who === 7 ? [{ from: 'plex', ep: true, at: 50, key: '1', showKey: 'a', show: 'Lost', season: 1, episode: 1, who: '7', done: true }, { from: 'plex', ep: true, at: 60, key: 'old', showKey: 'zz', show: 'Lost', season: 1, episode: 2, who: '7', done: true }] : []);
+    tmdb.brief = async (m, id) => ({ name: 'S' + id, status: 'Ended', first_air_date: '2010-01-01', seasons: [] });
+    save({ services: { plex: { url: 'http://plex.test:32400', token: 'owner-key' }, tautulli: { url: '', apikey: '' } }, auth: { users: [{ username: 'own', role: 'admin', plexId: '100' }, { username: 'ann', role: 'user' }, { username: 'bo', role: 'user' }] } }); cache.clear();
+    const show = (k) => ({ ratingKey: k, type: 'show', title: k, machineIdentifier: 'm' }), who = { mixed: false, visible: () => true, map: { 'tv:1': show('a'), 'tv:2': show('b') } };
+    try {
+      const ann = await B.ready('ann', who); assert.deepEqual(ann.items.map((x) => [x.id, x.started, x.left]), [[1, true, 1], [2, false, 1]]);
+      assert.deepEqual(ann.items[0].seasons.map((s) => s.state), ['seen', 'new'], 'a file that was replaced still counts as seen'); assert.deepEqual(ann.items[0].next, { season: 2, episode: 1 }); assert.match(ann.items[0].link, /server\/m\/details/);
+      const bo = await B.ready('bo', who); assert.ok(bo.items.every((x) => !x.started && x.seasons.every((s) => s.state === 'new')), 'nothing of Ann or the owner');
+      assert.deepEqual(tokens, [null, null], 'no key of somebody else');
+      const own = await B.ready('own', who); assert.equal(own.items.length, 0); assert.equal(own.done, 2); assert.equal(tokens[2], 'owner-key');
+      assert.deepEqual((await B.ready('bo', { ...who, visible: (e) => e.ratingKey === 'b' })).items.map((x) => x.id), [2], 'only libraries they can open');
+      assert.equal((await B.ready('', { ...who, mixed: true })).nobody, true);
+    } finally { [plex.episodes, plex.plays, plex.accountIdFor, tmdb.brief] = keep; save({ services: before.services, auth: before.auth }); cache.clear(); }
+  });
+  await test('plex: a season listed without a number of episodes is there', async () => {
+    const plex = (await import('../server/services/plex.js')).default, { save, load } = await import('../server/config.js'), { clear } = await import('../server/lib/cache.js'), real = globalThis.fetch, before = structuredClone(load().services.plex);
+    save({ services: { plex: { url: 'http://plex.test:32400', token: 'x' } } }); clear();
+    globalThis.fetch = async (u) => new Response(JSON.stringify({ MediaContainer: String(u).includes('type=3') ? { Metadata: [{ type: 'season', parentRatingKey: '7', index: 1 }, { type: 'season', parentRatingKey: '7', index: 2, leafCount: 7 }, { type: 'season', parentRatingKey: '7', index: 0 }] } : { Directory: [{ key: '4', type: 'show', title: 'TV' }] } }), { status: 200, headers: { 'content-type': 'application/json' } });
+    try { assert.deepEqual(await plex.allSeasons(true), { 7: { 1: 1, 2: 7 } }); } finally { globalThis.fetch = real; save({ services: { plex: before } }); clear(); }
+  });
+  await test('tv page: series filters, whole seasons missing, and nobody else\'s "started"', async () => {
+    const B = await import('../server/services/browse.js'), tmdb = (await import('../server/services/tmdb.js')).default, plex = (await import('../server/services/plex.js')).default, arr = (await import('../server/services/arr.js')).default, cache = await import('../server/lib/cache.js');
+    assert.deepEqual([B.clean({ genre: 10759, state: 'ended', length: 90 }, 'tv').genre, B.clean({ state: 'ended' }, 'tv').state, B.clean({ length: 90 }, 'tv').length, B.clean({ state: 'ended' }).state, B.clean({ state: 'x' }, 'tv').state, B.clean({ genre: 28 }, 'tv').genre], [10759, 'ended', 0, '', '', 0]);
+    const f = { over: false, seasons: [[1, 10, '2019-01-01'], [2, 8, '2020-01-01'], [3, 8, '2021-01-01'], [4, 8, '2030-01-01'], [5, 8, '']].map(([n, of, air]) => ({ n, of, air, poster: '' })) };
+    const states = (...a) => B.seasonsOf(f, ...a).map((s) => s.n + s.state).join(' ');
+    assert.equal(states({ 1: 10 }, null, [], '2026-01-01'), '1own 2miss 3miss', 'a season that has not begun is not missing');
+    assert.equal(states({ 1: 10, 2: 1 }, null, [], '2026-01-01'), '1own 2own 3miss', 'some episodes: not a missing season');
+    assert.equal(states({ 1: 26 }, null, [], '2026-01-01'), '1own', 'the same episodes in one season');
+    assert.equal(states({ 1: 10 }, { 1: [true, 10, 10], 2: [true, 0, 8] }, [], '2026-01-01'), '1own 2asked', 'Sonarr has no season 3, and is getting season 2');
+    assert.equal(states({ 1: 10 }, null, [[3]], '2026-01-01'), '1own 2miss 3asked'); assert.equal(states({ 1: 10 }, null, [[]], '2026-01-01'), '1own 2asked 3asked');
+    const keep = [tmdb.discover, tmdb.brief, plex.allSeasons, arr.seasonCatalog, plex.seasonCounts], asked = [], exact = [];
+    tmdb.discover = async (m, p) => { asked.push([m, p]); return { total_pages: 1, total_results: 2, results: [{ id: 1, name: 'Lost', poster_path: '/p', first_air_date: '2004-09-22' }, { id: 2, name: 'Dark', poster_path: '/p', first_air_date: '2017-12-01' }] }; };
+    tmdb.brief = async (m, id) => ({ name: 'S' + id, status: id === 2 ? 'Ended' : 'Returning Series', first_air_date: '2010-01-01', seasons: [0, 1, 2].map((n) => ({ season_number: n, episode_count: 5, air_date: '201' + n + '-01-01' })) });
+    plex.allSeasons = async () => ({ a: { 1: 1 }, b: { 1: 1, 2: 1 }, c: { 1: 1 }, d: { 1: 1 } }); plex.seasonCounts = async (k) => { exact.push(k); return { 1: 5 }; }; arr.seasonCatalog = async () => null;
+    const show = (k) => ({ ratingKey: k, type: 'show', title: k });
+    const who = { mixed: false, owned: (c) => c.id === 1, seenIt: (c) => c.id === 3, finished: () => false, entryOf: () => null, visible: (e) => e.ratingKey !== 'd', map: { 'tv:1': show('a'), 'tvdb:91': show('a'), 'tv:2': show('b'), 'tv:3': show('c'), 'tv:4': show('d'), 'movie:9': { ratingKey: 'z', type: 'movie', title: 'z' } } };
+    try {
+      cache.clear(); const r = await B.shows('ann', { state: 'mini', from: 2000 }, who);
+      assert.equal(asked[0][0], 'tv'); assert.equal(asked[0][1].with_type, '2'); assert.equal(asked[0][1]['first_air_date.gte'], '2000-01-01'); assert.ok(!('primary_release_date.lte' in asked[0][1]));
+      assert.deepEqual(r.items.map((x) => [x.media, x.title, x.year, x.inLibrary]), [['tv', 'Lost', '2004', true], ['tv', 'Dark', '2017', false]]);
+      const s = await B.seasons('ann', who); assert.deepEqual(s.items.map((x) => [x.id, x.mine]), [[3, true], [1, false]], 'their own first; a library they cannot open is left out'); assert.equal(s.complete, 1); assert.equal(s.unread, 0);
+      assert.deepEqual(exact.sort(), ['a', 'c'], 'Plex is asked again only about the series that seem incomplete');
+      plex.seasonCounts = async () => ({ 1: 10 }); assert.equal((await B.seasons('ann', who)).items.length, 0, 'every episode is there, in one season');
+      plex.seasonCounts = async () => { throw new Error('down'); }; const u = await B.seasons('ann', who); assert.equal(u.items.length, 0, 'not sure: not called missing'); assert.equal(u.unread, 2); plex.seasonCounts = async () => ({ 1: 5 });
+      assert.ok((await B.seasons('bo', { ...who, seenIt: () => false })).items.every((x) => !x.mine), 'another person, another answer');
+      cache.clear(); tmdb.brief = async () => { throw new Error('down'); }; await assert.rejects(B.seasons('ann', who), /TMDB/);
+    } finally { [tmdb.discover, tmdb.brief, plex.allSeasons, arr.seasonCatalog, plex.seasonCounts] = keep; cache.clear(); }
   });
   const movies = [file('1', 'Heat'), file('2', 'Dune', { size: 50 * GB, spare: 8 * GB, versions: 2, res: '4k', codec: 'hevc' }), file('3', 'Fresh', { addedAt: now - 5 * day }), file('4', 'Half'), file('5', 'Marked', { marked: 1, markedAt: now - 20 * day })];
   const lib = L.build({ sections: [], movies, shows: [], episodes: [] }, [

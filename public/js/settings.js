@@ -1,3 +1,4 @@
+import { menuPlace, setMenuPlace, canChoose } from './menuplace.js';
 import { brandSvg } from './logos.js';
 export const LOGOS = {
   "tmdb": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 512 512\" width=\"24\" height=\"24\"><defs><linearGradient id=\"tmdbg\" x1=\"0\" x2=\"1\" y1=\"0\" y2=\"1\"><stop offset=\"0%\" stop-color=\"#01b4e4\"/><stop offset=\"100%\" stop-color=\"#90cea1\"/></linearGradient></defs><rect width=\"512\" height=\"512\" rx=\"110\" fill=\"#0d253f\"/><rect x=\"64\" y=\"176\" width=\"384\" height=\"160\" rx=\"80\" fill=\"url(#tmdbg)\"/><text x=\"256\" y=\"285\" font-family=\"'Inter',system-ui,sans-serif\" font-weight=\"900\" font-size=\"92\" fill=\"#0d253f\" text-anchor=\"middle\" letter-spacing=\"4\">TMDB</text></svg>",
@@ -492,7 +493,8 @@ function renderTab(tab) {
     case 'general':
       return group('', field('Name', 'app.name', current.app.name, { ph: 'NickSeer' })
         + row('Design', 'For everyone. You can switch back at any time.', seg('app.titlePage', current.app.titlePage === 'classic' ? 'classic' : 'new', [['new', 'New'], ['classic', 'Previous']]))
-        + row('Home page', 'What is under the slideshow. The previous design always has rows.', seg('app.homePage', current.app.homePage === 'rows' ? 'rows' : 'blocks', [['blocks', 'Blocks'], ['rows', 'Rows']])))
+        + row('Home page', 'What is under the slideshow. The previous design always has rows.', seg('app.homePage', current.app.homePage === 'rows' ? 'rows' : 'blocks', [['blocks', 'Blocks'], ['rows', 'Rows']]))
+        + row('Menu', canChoose() ? 'Only for you, on this device. It changes at once.' : current.app.titlePage === 'classic' ? 'The previous design has it on top.' : 'For computers, tablets and TVs. Phones have it at the bottom. Only for you, on this device.', `<div class="seg" id="menuPlace">${[['left', 'Left'], ['top', 'Top']].map(([v, t]) => `<button type="button" data-nav data-val="${v}" aria-pressed="${menuPlace() === v}" class="${menuPlace() === v ? 'active' : ''}">${t}</button>`).join('')}</div>`))
       + group('Recommendations', row('Based on', '', seg('recommendation.level', current.recommendation.level, [[1, 'Ratings and history'], [3, 'AI as well']]))
         + field('Months to look back', 'recommendation.historyMonths', current.recommendation.historyMonths, { type: 'number', hint: 'How much of each person\'s own watch history counts. Newer counts more.' }));
 
@@ -808,6 +810,11 @@ function userRow(u) {
 }
 
 function wireSegs() {
+  // Acts at once; nothing to save.
+  document.querySelectorAll('#menuPlace button').forEach((b) => b.addEventListener('click', () => {
+    setMenuPlace(b.dataset.val);
+    b.parentElement.querySelectorAll('button').forEach((x) => { x.classList.toggle('active', x === b); x.setAttribute('aria-pressed', String(x === b)); });
+  }));
   document.querySelectorAll('#settingsBody [data-seg]:not(#authToggle):not(#nu-role) button').forEach((b) => b.addEventListener('click', () => {
     b.parentElement.querySelectorAll('button').forEach((x) => x.classList.remove('active'));
     b.classList.add('active');

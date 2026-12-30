@@ -6,7 +6,7 @@ import { passkeySupported, passkeyLabel, passkeyLogin } from './passkey-client.j
 
 const TOKEN_KEY = 'nickseer_token';
 function token() { return localStorage.getItem(TOKEN_KEY) || ''; }
-function setToken(t) { localStorage.setItem(TOKEN_KEY, t); }
+function setToken(t) { localStorage.setItem(TOKEN_KEY, t); localStorage.removeItem('nickseer_admin_token'); }   // a new sign-in: no admin kept aside
 function authHeaders() { const t = token(); return t ? { Authorization: 'Bearer ' + t } : {}; }
 
 const LOGO_SVG = `<svg viewBox="0 0 64 64" width="58" height="58" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="nickseer"><rect width="64" height="64" rx="16" fill="#1866A8"/><path d="M17 48V16h9v32z" fill="#fff"/><path d="M38 16h9v32h-9z" fill="#fff"/><path d="M17 16h9l21 32h-9z" fill="#8EC1EC"/></svg>`;

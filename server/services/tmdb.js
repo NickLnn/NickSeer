@@ -38,7 +38,7 @@ export const trending = (media = 'all', window = 'week', page) => tmdb(`/trendin
 export const brief = (media, id, extra) => tmdb(`/${media}/${id}`, extra ? { append_to_response: extra } : {});
 export const popular = (media = 'movie') => tmdb(`/${media}/popular`);
 export const topRated = (media = 'movie') => tmdb(`/${media}/top_rated`);
-export const details = (media, id) => tmdb(`/${media}/${id}`, { append_to_response: 'videos,credits,recommendations,similar,watch/providers,external_ids' });
+export const details = (media, id, extra = '') => tmdb(`/${media}/${id}`, { append_to_response: 'videos,credits,recommendations,similar,watch/providers,external_ids' + (extra ? ',' + extra : '') });
 export const recommendations = (media, id) => tmdb(`/${media}/${id}/recommendations`);
 export const similar = (media, id) => tmdb(`/${media}/${id}/similar`);
 export const videos = (media, id) => tmdb(`/${media}/${id}/videos`);
@@ -89,7 +89,7 @@ async function fetchList(listId, pages = 13) {
 async function acclaimedTv(limit = 250) {
   const all = [];
   const seen = new Set();
-  for (let page = 1; page <= 8 && all.length < limit; page++) {
+  for (let page = 1; page <= 14 && all.length < limit; page++) {
     const d = await discover('tv', { sort_by: 'vote_average.desc', 'vote_count.gte': 1500, 'vote_average.gte': 7.5, page });
     const rows = d.results || [];
     if (!rows.length) break;

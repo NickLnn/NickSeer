@@ -143,6 +143,8 @@ import { renderAllTime } from './alltime.js';
 import { pickBanner, changePicks } from './tastepick.js';
 import { homeBlocks } from './homeblocks.js';
 import { boxOffice } from './boxoffice.js';
+import { moviesPage } from './movies.js';
+import { logoTone } from './titlelogo.js';
 import { openSetup } from './setup.js';
 import { showFirstVisit } from './firstvisit.js';
 import { returnedFromPlex, pendingPlex, finishPlex } from './plexlink.js';
@@ -371,6 +373,24 @@ function isOwnProfile(p, user) {
   return !!p && String(p.name || '').toLowerCase() === String(user.username).toLowerCase();
 }
 
+// An admin picked a normal account. On the admin's own device that is a look
+// around; on that person's device the admin must not stay behind.
+function askHow(host, name, admin) {
+  return new Promise((done) => {
+    const say = (v) => () => { box.querySelectorAll('button').forEach((b) => { b.disabled = true; }); done(v); };
+    const opt = (v, title, text) => el('button', { class: 'sw-o', type: 'button', 'data-nav': '', onclick: say(v) }, [el('b', {}, title), el('span', {}, text)]);
+    const box = el('div', { class: 'sw' }, [
+      el('h1', {}, `Open NickSeer as ${name}`),
+      opt('look', 'Just look around', `You stay signed in as ${admin}, with a button to go back.`),
+      opt('stay', `This device belongs to ${name}`, `Signs in ${name} here and signs ${admin} out. There is no way back without signing in again.`),
+      el('button', { class: 'sw-c', type: 'button', 'data-nav': '', onclick: say('') }, 'Cancel')
+    ]);
+    host.querySelector('.profile-inner').replaceChildren(box);
+    host.scrollTop = 0;
+    setFocus(box.querySelector('.sw-o'));
+  });
+}
+
 async function chooseProfile(force = false) {
   const locked = await lockedProfileUser();
   if (locked) {
@@ -495,17 +515,27 @@ async function chooseProfile(force = false) {
     // and wait for approval. The admin's own token is kept aside so
     // "Back to <admin>" returns without signing in again.
     if (me && me.role === 'admin' && !me.actingAdmin && t.dataset.role !== 'admin') {
+      const how = await askHow(host, name, me.username);
+      if (!how) { chooseProfile(force); return; }
+      const stay = how === 'stay';
       const r = await fetch('/api/auth/act-as', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + authToken() },
-        body: JSON.stringify({ username: name })
+        body: JSON.stringify({ username: name, stay })
       }).then((x) => x.json()).catch(() => ({ ok: false, error: 'Could not reach the server' }));
+      // A server from before this choice always answers with a view-as session.
+      if (stay && r?.ok && r.user?.actingAdmin) { toast('Restart NickSeer first, then try again', 'bad'); chooseProfile(force); return; }
       if (r && r.ok && r.token) {
-        localStorage.setItem(ADMIN_TOKEN_KEY, authToken());
+        if (stay) {
+          // The device is theirs from here: nothing of the admin stays on it.
+          await import('./push-client.js').then((m) => m.disablePush()).catch(() => {});
+          localStorage.removeItem(ADMIN_TOKEN_KEY);
+          localStorage.setItem('nickseer_last_user', r.user.username);
+        } else localStorage.setItem(ADMIN_TOKEN_KEY, authToken());
         localStorage.setItem('nickseer_token', r.token);
         localStorage.setItem(PROFILE_KEY, JSON.stringify({ id: r.user.username, name: r.user.username }));
         location.reload();
-      } else toast((r && r.error) || 'Could not switch to that account', 'bad');
+      } else { toast((r && r.error) || 'Could not switch to that account', 'bad'); chooseProfile(force); }
       return;
     }
 
@@ -1022,7 +1052,7 @@ async function renderHome(force, seq) {
   }
 }
 
-let movieSubTab = 'discover';
+let movieSubTab = 'discover', showSubTab = 'discover';
 
 function renderMovieTabsHeader(activeTab, onSwitch) {
   const head = el('div', { class: 'movies-subtab-header' }, [
@@ -1046,6 +1076,16 @@ function renderMovieTabsHeader(activeTab, onSwitch) {
 }
 
 async function renderCategory(media, force, seq) {
+  if (!classicTitlePage()) {
+    const view = media === 'tv' ? 'shows' : 'movies';
+    if ((seq && seq !== currentViewSeq) || currentView !== view) return;
+    const page = moviesPage(blockHelpers, { media, tab: media === 'tv' ? showSubTab : movieSubTab, force, query: userQuery(), onTab: (t) => { if (media === 'tv') showSubTab = t; else movieSubTab = t; } });
+    app.innerHTML = '';
+    app.appendChild(page.node);
+    await page.start();
+    if (seq === currentViewSeq && currentView === view) focusFirstCard();
+    return;
+  }
   if (media === 'movie') {
     if (movieSubTab === 'collections') {
       if (seq && seq !== currentViewSeq) return;
@@ -1601,18 +1641,6 @@ function heroName(it, a, known) {
   h.classList.add('hero-logo'); b.prepend(img); img.src = a.logo;
   return h;
 }
-// A dark logo cannot be read on the dark part of the picture: those turn white,
-// unless that would leave one solid block. Then the plain name is used.
-function logoTone(img) {
-  try {
-    const c = document.createElement('canvas'); c.width = 80; c.height = Math.max(8, Math.round(80 * img.naturalHeight / img.naturalWidth));
-    const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(img, 0, 0, c.width, c.height);
-    const d = x.getImageData(0, 0, c.width, c.height).data; let sum = 0, on = 0;
-    for (let i = 0; i < d.length; i += 4) { const o = d[i + 3] / 255; sum += o * Math.max(d[i], d[i + 1], d[i + 2]); on += o; }
-    if (!on) return '';
-    return sum / on >= 150 ? 'ok' : on / (d.length / 4) < 0.6 ? 'dark' : '';
-  } catch { return ''; }
-}
 function stopSlideshow() { if (slideTimer) { clearInterval(slideTimer); slideTimer = null; } }
 // Row with optional streaming brand logo before the title.
 const ROW_NOTES = { picked: 'from what you have watched', ready: 'on your Plex, not seen yet' };
@@ -1812,6 +1840,7 @@ const notInterested = {
 };
 // What the blocks on Home (homeblocks.js) need from here.
 const blockHelpers = {
+  normalize: (c, m) => normalize(c, m), openCollection: (id, name) => window.openCollectionModal?.(id, name),
   openDetail: (i) => openDetail(i), prefetchDetail: (i) => prefetchDetail(i), request: (i) => openRequestModal(i),
   activate: (...a) => bindCardActivate(...a), rail: (n) => railWithArrows(n), sized: (u, s) => tmdbSized(u, s), logoTone: (i) => logoTone(i),
   status: (media, id) => window.mediaStatusCache?.[titleKey(media, id)], loadStatuses: (l) => loadStatuses(l),
@@ -1823,6 +1852,7 @@ const titleHelpers = {
   notInterested,
   openRequestModal: (i) => openRequestModal(i),
   openPerson: (p) => openPerson(p),
+  makersTitle: (d) => makersTitle(d),
   openDetail: (i) => openDetail(i),
   openAllTime: (from) => openAllTime(from),
   openStreaming: (media, key) => openStreaming(media, key),
@@ -1836,7 +1866,7 @@ const titleHelpers = {
 };
 // The collection window is a sheet like the others: Back returns to the film it
 // was opened from (collections.js calls this).
-window.nsSheet = { enter: modalEnter, back: modalBackBtn, close: () => closeModal(), settle: modalSettle, isTop: (kind, id) => !!modalNow && modalNow.kind === kind && String(modalNow.arg?.id) === String(id) };
+window.nsSheet = { classic: () => classicTitlePage(), isAdmin: () => titleHelpers.isAdmin(), enter: modalEnter, back: modalBackBtn, close: () => closeModal(), settle: modalSettle, isTop: (kind, id) => !!modalNow && modalNow.kind === kind && String(modalNow.arg?.id) === String(id) };
 function renderDetailShell(cardEl, item, media) {
   cardEl.innerHTML = '';
   if (!classicTitlePage()) {
@@ -2225,24 +2255,34 @@ function renderMetadataBlock(d, media) {
     actions,
     renderMetadataBlock(d, media)
   ]);
-  if (d.cast && d.cast.length) {
-    body.appendChild(el('div', { class: 'section-label' }, 'Cast · tap an actor'));
+  const faces = (label, people) => {
+    if (!people || !people.length) return;
+    body.appendChild(el('div', { class: 'section-label' }, label));
     const cast = el('div', { class: 'cast-row' });
-    d.cast.forEach((p) => {
+    people.forEach((p) => {
       // Portrait tile: headshot fills the card, caption rides a scrim on top.
       const cc = el('div', {
         class: 'cast', tabindex: '0', 'data-nav': '', role: 'button',
-        'aria-label': p.character ? `${p.name} as ${p.character}` : p.name
+        'aria-label': !p.character ? p.name : p.as ? `${p.name}, ${p.character}` : `${p.name} as ${p.character}`
       });
       cc.innerHTML = castTileHTML(p);
       cc.addEventListener('click', () => openPerson(p));
       cast.appendChild(cc);
     });
     body.appendChild(railWithArrows(cast));
-  }
+  };
+  faces('Cast · tap an actor', d.cast);
+  faces(makersTitle(d), (d.makers || []).map((p) => ({ ...p, as: 'director' })));
   const more = (d.recommendations && d.recommendations.length ? d.recommendations : d.similar) || [];
   if (more.length) { body.appendChild(el('div', { class: 'section-label' }, 'More like this')); const row = el('div', { class: 'cast-row' }); more.forEach((m) => row.appendChild(card(normalize(m, m.media)))); body.appendChild(railWithArrows(row)); }
   cardEl.appendChild(body); modalSettle(cardEl);
+}
+// Heading over the people who made a title, from what the server says they did.
+function makersTitle(d) {
+  const m = d.makers || [], made = m.filter((p) => /^Creator/.test(p.character)).length, led = m.filter((p) => /direct|episode/i.test(p.character)).length;
+  const word = (s, n) => (n === 1 ? s : s + 's');
+  if (!made) return word('Director', led);
+  return word('Creator', made) + (led ? ' and ' + word('director', led) : '');
 }
 // ---------- person sheet ----------
 // Rebuilt 2026-12-26: photo and facts in a side column, every title in one
@@ -2362,6 +2402,7 @@ async function openPerson(person) {
   const first = (p.name || '').split(' ')[0];
   const tabs = [
     { k: 'known', label: 'Known for', list: lead ? crew : acting },
+    { k: 'directed', label: 'Directed', list: (p.directed || []).length > 1 || !lead ? p.directed || [] : [], sort: true, n: true },
     { k: 'owned', label: 'In library', list: p.inLibrary || [], sort: true, n: true, always: true },
     { k: 'all', label: 'All', list: films, sort: true, n: true },
     { k: 'movie', label: 'Films', list: films.filter((f) => f.media === 'movie'), sort: true, n: true },
@@ -2371,6 +2412,8 @@ async function openPerson(person) {
   ].filter((t) => t.list.length || t.always);
   // Kept on the person, so it survives going into a title and coming back.
   const state = person.state || (person.state = { tab: null, sort: 'new' });
+  // An actor who also directs, opened as the director: start with what they directed.
+  if (!state.tab && person.as === 'director' && !lead) state.tab = 'directed';
   if (!tabs.some((t) => t.k === state.tab)) state.tab = (tabs.find((t) => t.list.length) || tabs[0]).k;
 
   const grid = el('div', { class: 'pl-grid' });
@@ -2624,7 +2667,7 @@ async function openRequestModal(item) {
       cardsOf(media, payload.tmdbId).forEach((c) => {
         applyCardStatus(c, { status: statusType, label: labelText });
       });
-      if (r.ok) document.dispatchEvent(new CustomEvent('ns:requested', { detail: { id: payload.tmdbId, media } }));
+      if (r.ok) document.dispatchEvent(new CustomEvent('ns:requested', { detail: { id: payload.tmdbId, media, seasons: payload.seasons } }));
     }
     if (r.ok && r.code === 'pending') showRequestResult(cardEl, item, { kind: r.kind, state: 'pending' });
     else if (r.ok) showRequestResult(cardEl, item, { kind: r.kind, state: 'added' });
@@ -2646,7 +2689,8 @@ function showRequestResult(cardEl, item, { kind, state }) {
   }
   cardEl.innerHTML = `${requestHeader(item.media === 'show' ? 'tv' : item.media || 'movie', item)}<div class="req-result"><div class="req-check ${cls}">${icon}</div><h3>${heading}</h3><p>${desc}</p><button class="btn btn-accent" id="reqDone" data-nav>Done</button></div>`;
   const done = cardEl.querySelector('#reqDone'); done.onclick = closeRequestModal; setTimeout(() => setFocus(done), 60);
-  setTimeout(() => { const h = document.getElementById('requestModal'); if (h && !h.classList.contains('hidden')) closeRequestModal(); }, 2600);
+  // Only this result closes by itself, not a window that was opened after it.
+  setTimeout(() => { const h = document.getElementById('requestModal'); if (done.isConnected && h && !h.classList.contains('hidden')) closeRequestModal(); }, 2600);
 }
 function requestHeader(media, item) {
   return `<div class="req-hero" style="background-image:var(--req-bg)"></div>

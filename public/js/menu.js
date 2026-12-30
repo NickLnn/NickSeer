@@ -1,3 +1,4 @@
+import { menuPlace, setMenuPlace, canChoose } from './menuplace.js';
 import { ICON } from './logos.js';
 import { escHTML } from './util.js';
 import { plexOAuthFlow } from './login-enhance.js';
@@ -75,6 +76,7 @@ async function build() {
       ${(!st.enabled || !me || me.role === 'admin') ? `<button class="pm-item" data-nav data-act="switch"><span class="pm-ic">${ICON.users}</span> Switch profile</button>` : ''}
       ${own?.signedIn ? `<button class="pm-item" data-nav data-act="year"><span class="pm-ic"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg></span> Your year</button>` : ''}
       <button class="pm-item" data-nav data-act="settings"><span class="pm-ic">${ICON.settings}</span> Settings</button>
+      ${canChoose() ? `<button class="pm-item" data-nav data-act="place"><span class="pm-ic"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="${menuPlace() === 'top' ? 'M9 4v16' : 'M3 9h18'}"/></svg></span> ${menuPlace() === 'top' ? 'Menu on the left' : 'Menu on top'}</button>` : ''}
       ${pushLabel && !(me && me.actingAdmin) ? `<button class="pm-item" data-nav data-act="push" data-push="${push}"><span class="pm-ic">${ICON.bell}</span> ${pushLabel}</button>` : ''}
       ${own?.signedIn && push === 'on' ? `<button class="pm-item" data-nav data-act="episodes" data-on="${own.episodes ? 1 : ''}"><span class="pm-ic">${ICON.clock}</span> New episodes: ${own.episodes ? 'On' : 'Off'}</button>` : ''}
       ${pkCount >= 0 ? `<button class="pm-item" data-nav data-act="passkey" data-count="${pkCount}"><span class="pm-ic">${ICON.key}</span> ${pkCount ? `${passkeyLabel()} sign-in: On` : `Set up ${passkeyLabel()} sign-in`}</button>` : ''}
@@ -99,6 +101,7 @@ function act(kind, btn) {
   else if (kind === 'settings') {
     document.getElementById('settingsBtn')?.click();
   }
+  else if (kind === 'place') { setMenuPlace(menuPlace() === 'top' ? 'left' : 'top'); }
   else if (kind === 'logout') {
     localStorage.removeItem('nickseer_admin_token');
     localStorage.removeItem('nickseer_token');

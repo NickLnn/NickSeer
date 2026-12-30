@@ -1,7 +1,7 @@
 // Plex — taste signal + library ownership + library detail (counts + matched %)
 // + custom server/section filtering and force-scan trigger.
 import { load } from '../config.js';
-import { del, delPrefix } from '../lib/cache.js';
+import { cached, del, delPrefix } from '../lib/cache.js';
 
 function cfg(custom = {}) {
   if (custom.url && custom.token) return { base: custom.url.replace(/\/+$/, ''), token: custom.token };
@@ -112,6 +112,37 @@ export async function allFiles() {
   out.sections.sort((a, b) => a.title.localeCompare(b.title));
   return out;
 }
+// Which seasons of every series are there: { showKey: { 1: 10, 2: 8 } }. One answer
+// per library, so "Missing seasons" does not ask Plex series by series. In this list
+// Plex leaves the number of episodes out: a season that is listed then counts as 1.
+// seasonCounts() has the exact numbers of one series.
+export const allSeasons = (force) => cached('plex:seasons', 30 * 60 * 1000, async () => {
+  const out = {};
+  await Promise.all((await chosenSections()).filter((s) => s.type === 'show').map(async (s) => {
+    for (const it of (await call(`/library/sections/${s.key}/all`, { type: 3 }, {}, SECTION_TIMEOUT_MS))?.MediaContainer?.Metadata || []) {
+      const show = String(it.parentRatingKey || ''), n = Number(it.index) || 0;
+      if (show && n > 0) (out[show] ||= {})[n] = Number(it.leafCount) || 1;
+    }
+  }));
+  return out;
+}, force);
+// Every episode of the chosen libraries. With somebody's own key: only what they can
+// open, and `seen` is their own mark. Without: `seen` is false for all, because the
+// marks of NickSeer's own key are the owner's and nobody else's.
+export async function episodes(token) {
+  const { base } = cfg(), ask = async (p) => {
+    const res = await fetch(base + p, { headers: { Accept: 'application/json', 'X-Plex-Token': token || cfg().token }, signal: AbortSignal.timeout(SECTION_TIMEOUT_MS) });
+    if (!res.ok) throw new Error(`plex ${res.status}`);
+    return (await res.json())?.MediaContainer || {};
+  };
+  const mine = new Set(((await ask('/library/sections')).Directory || []).map((s) => String(s.key))), out = [];
+  await Promise.all((await chosenSections()).filter((s) => s.type === 'show' && mine.has(String(s.key))).map(async (s) => {
+    for (const e of (await ask(`/library/sections/${encodeURIComponent(s.key)}/all?type=4`)).Metadata || []) out.push({ key: String(e.ratingKey), showKey: String(e.grandparentRatingKey || ''), seasonKey: String(e.parentRatingKey || ''), show: e.grandparentTitle || '', season: Number(e.parentIndex) || 0, episode: Number(e.index) || 0, added: Number(e.addedAt) || 0, seen: !!token && Number(e.viewCount) > 0 });
+  }));
+  return out;
+}
+// The page of a title in Plex.
+export const linkOf = (entry, key = entry?.ratingKey) => (!key ? null : entry?.machineIdentifier ? `https://app.plex.tv/desktop/#!/server/${entry.machineIdentifier}/details?key=%2Flibrary%2Fmetadata%2F${key}` : `${cfg().base}/web/index.html#!/details?key=%2Flibrary%2Fmetadata%2F${key}`);
 // Episodes added since a moment (seconds), newest first. One small answer per library.
 export async function newEpisodes(since) {
   const lists = await Promise.all((await chosenSections()).filter((s) => s.type === 'show').map(async (s) =>
@@ -569,6 +600,7 @@ export function invalidateLibrary() {
   del('plex:scan');
   del('plex:librarymap');
   del('plex:stats');
+  del('plex:seasons');
   delPrefix('collections:');
 }
 
@@ -595,7 +627,7 @@ export async function forceScan() {
   return { ok: true, triggered: scanned, detail };
 }
 
-export default { plays, accounts, allFiles, newEpisodes, itemFiles, showFiles, seasonCounts, test, testWithSections, sections, history, accountIdFor, marksFor, ownerToken, libraryMap, libraryTmdbIds, libraryDetail, libraryScanState, invalidateLibrary, forceScan, isMediaInLibrary, normalizeTitle };
+export default { plays, accounts, allFiles, allSeasons, episodes, linkOf, newEpisodes, itemFiles, showFiles, seasonCounts, test, testWithSections, sections, history, accountIdFor, marksFor, ownerToken, libraryMap, libraryTmdbIds, libraryDetail, libraryScanState, invalidateLibrary, forceScan, isMediaInLibrary, normalizeTitle };
 
 
 

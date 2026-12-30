@@ -260,13 +260,17 @@ export function renderTitlePage(cardEl, d, item, h, { loading = false } = {}) {
   const colBox = d.collection ? el('section', { class: 'tp-sec tp-col' }) : null;
   if (colBox) inner.appendChild(colBox);
 
+  const faces = (people) => rail('people', people.map((p) => el('button', { class: 'tp-p', type: 'button', 'data-nav': '', 'aria-label': !p.character ? p.name : p.as ? `${p.name}, ${p.character}` : `${p.name} as ${p.character}`, onclick: () => h.openPerson(p) }, [
+    p.photo ? art(p.photo, [['w185', 185], ['h632', 421]], '116px', { loading: 'lazy' }) : el('span', { class: 'tp-noface' }, (p.name || '?')[0]),
+    el('span', { class: 'pl-t' }, p.name),
+    el('span', { class: 'pl-s' }, p.character || '')
+  ])));
   if ((d.cast || []).length) {
-    inner.appendChild(section('Cast', rail('people', d.cast.map((p) => el('button', { class: 'tp-p', type: 'button', 'data-nav': '', 'aria-label': p.character ? `${p.name} as ${p.character}` : p.name, onclick: () => h.openPerson(p) }, [
-      p.photo ? art(p.photo, [['w185', 185], ['h632', 421]], '116px', { loading: 'lazy' }) : el('span', { class: 'tp-noface' }, (p.name || '?')[0]),
-      el('span', { class: 'pl-t' }, p.name),
-      el('span', { class: 'pl-s' }, p.character || '')
-    ])))));
+    inner.appendChild(section('Cast', faces(d.cast)));
   }
+  // Under the cast: the director. A series shows its creators and main directors.
+  const makers = d.makers || [];
+  if (makers.length) inner.appendChild(section(h.makersTitle ? h.makersTitle(d) : 'Director', faces(makers.map((p) => ({ ...p, as: 'director' }))), 'tp-makers'));
   const more = ((d.recommendations || []).length ? d.recommendations : d.similar || []).map((m) => h.normalize(m, m.media));
   let moreSec = null;
   if (more.length) inner.appendChild(moreSec = section('More like this', rail('titles', more.map(h.tile))));

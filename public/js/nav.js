@@ -143,11 +143,46 @@ let lastNavTime = 0;
 let lastKeyNavTime = 0;
 const NAV_COOLDOWN_MS = 110;
 
+// The menu on the left (new design, not on phones). Left from the first thing in
+// a line goes to it, right goes back to the page, up and down stay inside it.
+const sideOn = () => document.documentElement.classList.contains('ns-look') && document.documentElement.dataset.menu !== 'top' && window.innerWidth > 768 && !!document.getElementById('sideNav');
+const inSide = (el) => !!el.closest('.topbar') && (!!el.closest('.topbar-left, .nav-links, .pm-wrap') || el.id === 'settingsBtn');
+let cameFrom = null;
+function moveInSide(items, cur, dir) {
+  if (dir === 'left') return;
+  if (dir === 'right') {
+    const page = items.filter((el) => !inSide(el) && !el.closest('.topbar'));
+    const seen = page.filter((el) => { const r = rectOf(el); return r.bottom > 80 && r.top < window.innerHeight; });
+    const to = page.includes(cameFrom) ? cameFrom : seen[0] || page[0];
+    if (to) setFocus(to);
+    return;
+  }
+  const list = items.filter(inSide).sort((a, b) => rectOf(a).top - rectOf(b).top), at = list.indexOf(cur) + (dir === 'down' ? 1 : -1);
+  if (list[at]) setFocus(list[at]);
+}
+
 function move(dir) {
-  const items = focusable();
+  let items = focusable();
   if (!items.length) return;
-  const cur = window._navCurrent && items.includes(window._navCurrent) ? window._navCurrent : items[0];
+  const side = sideOn() && !getActiveOverlay();
+  const start = (side && items.find((el) => el.matches('.nav-link.active'))) || items[0];
+  const cur = window._navCurrent && items.includes(window._navCurrent) ? window._navCurrent : start;
   if (!cur) return;
+  if (side) {
+    if (inSide(cur)) { moveInSide(items, cur, dir); return; }
+    const menu = items.find((el) => inSide(el) && el.matches('.nav-link.active')) || items.find((el) => inSide(el) && el.matches('.nav-link'));
+    items = items.filter((el) => !inSide(el));
+    if (dir === 'left' && menu) {
+      const was = window._navCurrent;
+      step(items, cur, dir);
+      if (window._navCurrent === was || !window._navCurrent) { cameFrom = cur; setFocus(menu); }
+      return;
+    }
+  }
+  step(items, cur, dir);
+}
+
+function step(items, cur, dir) {
 
   const horizontal = dir === 'left' || dir === 'right';
   const curSection = sectionOf(cur);

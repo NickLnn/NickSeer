@@ -1,6 +1,9 @@
 // library.js: the "Library" page (admins). Everything on Plex next to who
 // watched it and when. It only shows; nothing is deleted from here.
 import { el, api, toast, authToken } from './util.js';
+import { nameOf } from './titlelogo.js';
+import { face as avatar } from './people.js';
+import { peoplePicker } from './livepages.js';
 
 const app = () => document.getElementById('app');
 const active = () => document.querySelector('.nav-link[data-view="library"]')?.classList.contains('active');
@@ -23,7 +26,7 @@ export function ago(s, now = Date.now() / 1000) {
 }
 const lastSeen = (i) => (!i.plays ? 'Never watched' : i.byMark ? 'Marked as watched' : `Watched ${ago(i.last)}`);
 
-const TABS = [['overview', 'Overview'], ['titles', 'Titles'], ['problems', 'Problems']];
+const TABS = [['overview', 'Overview'], ['titles', 'Titles'], ['open', 'Not finished'], ['problems', 'Problems']];
 const SHOW = [['', 'All'], ['never', 'Never watched'], ['idle', 'Not watched for'], ['started', 'Started, not finished'], ['watched', 'Watched'], ['versions', 'Duplicates']];
 const SORT = [['idle', 'Untouched longest'], ['size', 'Largest'], ['spare', 'Biggest duplicates'], ['value', 'Least watched for its size'], ['plays', 'Most played'], ['hours', 'Most time watched'], ['last', 'Watched last'], ['added', 'Added last'], ['title', 'Name']];
 const MONTHS = [[3, '3 months'], [6, '6 months'], [12, '1 year'], [24, '2 years'], [36, '3 years']];
@@ -35,7 +38,7 @@ const alive = (s) => s === seq && !!document.getElementById('libView');
 function head(o) {
   const v = document.getElementById('libHead'); if (!v) return;
   const seg = el('div', { class: 'lb-tabs', role: 'tablist' }, TABS.map(([k, label]) => el('button', { type: 'button', role: 'tab', 'data-nav': '', 'aria-selected': String(tab === k), onclick: () => { tab = k; draw(); } }, [label, k === 'problems' && o?.problems ? el('b', {}, String(o.problems)) : null])));
-  v.replaceChildren(el('div', { class: 'lb-h' }, [el('h1', {}, 'Library'), el('p', {}, o?.all ? `${n(o.all.n)} titles, ${size(o.all.size)}${o.playsSince ? `. Watching is known since ${new Date(o.playsSince * 1000).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}.` : ''}` : 'Reading Plex…')]), seg);
+  v.replaceChildren(el('div', { class: 'lb-h' }, [el('h1', {}, 'Library'), el('p', {}, tab === 'open' ? 'Everything somebody started and did not finish' : o?.all ? `${n(o.all.n)} titles, ${size(o.all.size)}${o.playsSince ? `. Watching is known since ${new Date(o.playsSince * 1000).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}.` : ''}` : 'Reading Plex…')]), seg);
 }
 const oops = (text, again) => el('div', { class: 'lb-empty' }, [el('p', {}, text), again ? el('button', { class: 'lb-btn', type: 'button', 'data-nav': '', onclick: again }, 'Try again') : null]);
 const go = (filter) => { f = { ...START, ...filter }; tab = 'titles'; draw(); window.scrollTo(0, 0); };
@@ -54,9 +57,50 @@ async function draw(force = false) {
   if (tab === 'problems') return problems(body, my);
   if (o.error) return body.replaceChildren(oops(o.error, () => draw()));
   if (tab === 'titles') return titles(body, my);
+  if (tab === 'open') return unfinished(body, my);
   overview(body, o, my);
 }
 let lastOverview = null;
+
+// ---- not finished ----
+// Everything somebody started and did not finish, a line for each person.
+const half = { person: '', media: '', when: '', sort: '' };
+function unfinished(body, my) {
+  const who = el('div', {}), grid = el('div', { class: 'nf' }), more = el('div', { class: 'lb-more' });
+  let run = 0, shown = 0, cols = [];
+  const chips = (key, list, label) => { const box = el('div', { class: 'mv-chips', role: 'group', 'aria-label': label }, list.map(([v, t]) => el('button', { type: 'button', 'data-nav': '', class: half[key] === v ? 'on' : '', 'aria-pressed': String(half[key] === v), onclick: (e) => { half[key] = v; [...box.children].forEach((b) => { b.classList.toggle('on', b === e.currentTarget); b.setAttribute('aria-pressed', String(b === e.currentTarget)); }); load(); } }, t))); return box; };
+  const sort = el('select', { class: 'mv-sort', 'aria-label': 'Order', 'data-nav': '', onchange: (e) => { half.sort = e.target.value; load(); } }, [['', 'Watched last'], ['near', 'Nearly finished'], ['long', 'Left longest ago']].map(([v, t]) => el('option', { value: v }, t))); sort.value = half.sort;
+  const left = (m) => (m >= 60 ? `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}` : `${m} min`);
+  const lineOf = (i) => (p) => {
+    const part = i.media === 'tv' ? p.episodes / i.episodes * 100 : p.percent, rest = Math.max(1, Math.round((i.minutes || 0) * (1 - p.percent / 100)));
+    return el('div', { class: 'nf-p' }, [avatar(p, 34), el('div', {}, [el('p', {}, [el('b', {}, p.name), el('span', {}, i.media === 'tv' ? `${n(p.episodes)} of ${some(i.episodes, 'episode')}` : i.minutes ? `${left(rest)} left` : `${p.percent}% watched`)]), el('span', { class: 'lv-bar' }, [el('i', { style: `width:${Math.max(2, part)}%` })]), el('small', {}, p.last ? ago(p.last) : '')])]);
+  };
+  const cardOf = (i) => el('article', { class: 'nf-c' }, [el('button', { class: 'nf-pic', type: 'button', 'data-nav': '', 'aria-label': i.title, onclick: () => openTitle(i) }, [i.backdrop || i.poster ? el('img', { src: i.backdrop || i.poster, alt: '', loading: 'lazy', decoding: 'async', onerror: (e) => e.target.remove() }) : null, el('span', { class: 'hb-shade' }), nameOf(i, 150, 46)]),
+    el('div', { class: 'nf-b' }, [el('small', { class: 'k' }, i.media === 'tv' ? `Series, ${some(i.episodes, 'episode')}` : ['Movie', i.minutes ? left(Math.round(i.minutes)) : i.year].filter(Boolean).join(', ')), ...i.people.map(lineOf(i))])]);
+  // Each card goes to the shortest column, so the last watched stay on top.
+  const lay = (items) => { for (const i of items) { const at = cols.reduce((a, c) => (c.h < a.h ? c : a)); at.h += 214 + i.people.length * 66; at.node.append(cardOf(i)); } };
+  let all = [];
+  const columns = () => Math.max(1, Math.min(5, Math.floor((grid.clientWidth + 18) / 330)));
+  const start = () => { cols = Array.from({ length: columns() }, () => ({ h: 0, node: el('div', {}) })); grid.replaceChildren(...cols.map((c) => c.node)); };
+  const size = new ResizeObserver(() => { if (!grid.isConnected) { size.disconnect(); return; } if (all.length && columns() !== cols.length) { start(); lay(all); } });
+  const load = async (from = 0) => {
+    const mine = ++run;
+    if (!from) { grid.classList.add('dim'); shown = 0; }
+    const d = await get('/api/library/unfinished?' + new URLSearchParams({ ...half, from }), true);
+    if (mine !== run || !alive(my)) return;
+    grid.classList.remove('dim');
+    if (d.error || !d.items) { all = []; grid.replaceChildren(oops(d.error || 'NickSeer was just updated. Restart it to use this page.', () => load())); more.replaceChildren(); return; }
+    const l = d.people.map((p) => ({ ...p, id: p.name })); l.total = d.all;
+    who.replaceChildren(peoplePicker(l, half.person, (id) => { half.person = id; load(); }, 54));
+    if (!from) { all = []; start(); }
+    all.push(...d.items); lay(d.items); shown = from + d.items.length;
+    if (!d.n) grid.replaceChildren(oops(half.person || half.media || half.when ? 'Nothing fits these filters.' : 'Everybody finished what they started.'));
+    more.replaceChildren(...(shown < d.n ? [el('button', { class: 'lb-btn', type: 'button', 'data-nav': '', onclick: (e) => { e.target.disabled = true; load(shown); } }, `Show more (${n(d.n - shown)} left)`)] : []));
+  };
+  body.replaceChildren(who, el('div', { class: 'nf-line' }, [chips('media', [['', 'Movies and series'], ['movie', 'Movies'], ['tv', 'Series']], 'Type'), chips('when', [['', 'Any time'], ['30', 'Last 30 days'], ['old', 'Older than 6 months']], 'When'), sort]), grid, more);
+  size.observe(grid);
+  load();
+}
 
 // ---- charts ----
 // One colour: they show how much, never who. The value is written beside each bar.
@@ -104,6 +148,7 @@ function overview(body, o, my) {
       tile(n(o.idle.n), 'Not watched for a year', size(o.idle.size), () => go({ show: 'idle', sort: 'size' })),
       tile(n(o.versions.n), 'Duplicates', `the smaller files take ${size(o.versions.size)}`, () => go({ show: 'versions', sort: 'spare' }))
     ]),
+    o.people?.length ? el('section', { class: 'lb-top' }, [el('div', { class: 'lb-sech' }, [el('h2', {}, 'Who watches the most')]), el('div', { class: 'lv-tops' }, o.people.map((p) => el('article', { class: 'lv-top' }, [avatar(p, 60), el('b', {}, p.name), el('strong', {}, time(p.seconds)), el('small', {}, [p.movies ? some(p.movies, 'movie') : '', p.episodes ? some(p.episodes, 'episode') : ''].filter(Boolean).join(', '))])))]) : '',
     idle,
     el('div', { class: 'lb-cards' }, [
       card('Size over two years', 'By the date each file was added.', growth(o.growth)),

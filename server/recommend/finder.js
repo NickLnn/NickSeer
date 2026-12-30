@@ -75,13 +75,15 @@ export function describe(s) {
 // ---------------------------------------------------------------------------
 // The person: history, library, what they never want to see
 // ---------------------------------------------------------------------------
-async function personOf(userId) {
+export async function personOf(userId) {
   const t = await cached(`finder:person:${String(userId || '').toLowerCase()}`, 10 * 60 * 1000, async () => {
     const t = await engine.tasteOf(userId || undefined, { max: 12 });
     // Nobody signed in and several people's plays: nobody's history to use.
     const mixed = !userId && new Set(t.items.map((h) => h.userId).filter((x) => x != null)).size > 1;
     const seeds = mixed ? [] : t.seeds;
-    return { ...t, items: null, titles: null, seeds, mixed, taste: tasteFilter(seeds), affinity: genreAffinity(seeds) };
+    // Watched to the end, for "you have seen N of them".
+    const done = engine.seenIndex(t.titles.filter((x) => x.done), engine.keyIndex(t.map));
+    return { ...t, items: null, titles: null, done, seeds, mixed, taste: tasteFilter(seeds), affinity: genreAffinity(seeds) };
   });
   // Marked in the last ten minutes: counts at once.
   const no = store.notInterested(userId), saw = store.seenElsewhere(userId);
@@ -89,6 +91,7 @@ async function personOf(userId) {
   return {
     ...t, no,
     seenIt: (c, e) => saw.has(`${c.media}:${c.id}`) || (!t.mixed && t.seen.has(c, e?.ratingKey)),
+    finished: (c, e) => saw.has(`${c.media}:${c.id}`) || (!t.mixed && t.done.has(c, e?.ratingKey)),
     // In the library AND in a part of it this person can open.
     entryOf: (c) => { const e = t.map ? plex.isMediaInLibrary(t.map, { id: c.id, media: c.media, title: c.title || c.name, originalTitle: c.original_title || c.original_name, year: yearOf(c) || '' }) : null; return visible(e) ? e : null; },
     owned: (c) => !!(t.map && plex.isMediaInLibrary(t.map, { id: c.id, media: c.media, title: c.title || c.name, year: yearOf(c) || '' })),
@@ -377,4 +380,4 @@ export async function together(users, { media = '', library = false } = {}) {
   return { items: full.map((x) => shape(x, '')), unsure: all.some((p) => p.marksFailed) || undefined };
 }
 
-export default { together, find, pick, mixed, clean, describe, isEmpty, PICKS };
+export default { personOf, together, find, pick, mixed, clean, describe, isEmpty, PICKS };

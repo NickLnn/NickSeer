@@ -1,10 +1,13 @@
 import { brandSvg } from './logos.js';
 import { escHTML, castTileHTML } from './util.js';
+import { face } from './people.js';
+import { nowGrid, statsPage, peoplePicker, historyRow, some, long } from './livepages.js';
 import { applyScrollLock, releaseScrollLock, enableSheetDrag, clearSheetDrag } from './overlay.js';
 // live.js — "Live Streaming" tab. Now Watching shows the poster + rich stream
 // detail (4K/HDR, video+audio codecs, Direct Play vs Transcode). Stats show
 // mini posters and correct Top Platforms/Users names.
 const app = () => document.getElementById('app');
+const fresh = () => document.documentElement.classList.contains('ns-look');   // the new design
 let sub = 'now';
 let statDays = 30;
 let nowTimer = null;
@@ -67,6 +70,9 @@ function injectStyles() {
 }
 
 function header() {
+  if (fresh()) return `<div class="bo-head"><div><h1>Live Streaming</h1><p class="bo-sub" role="status">${sub === 'now' ? '&nbsp;' : statDays === 365 ? 'The last year' : `The last ${statDays} days`}</p></div>
+    <div class="live-sub seg hb-seg">${[['now', 'Now Watching'], ['stats', 'Stats'], ['history', 'History']].map(([k, n]) => `<button type="button" data-nav data-sub="${k}" class="${sub === k ? 'on active' : ''}" aria-pressed="${sub === k}">${n}</button>`).join('')}</div></div>
+    ${sub !== 'now' ? `<div class="stat-filters mv-chips lv-days" role="group" aria-label="How far back">${[30, 60, 90, 365].map((d) => `<button type="button" data-nav data-days="${d}" class="${statDays === d ? 'on' : ''}">${d === 365 ? '1 year' : d + ' days'}</button>`).join('')}</div>` : ''}`;
   return `<div class="live-head">
     <div class="live-title"><span class="live-dot"></span>Live Streaming</div>
     <div class="live-sub"><button data-sub="now" class="${sub === 'now' ? 'on' : ''}">Now Watching</button><button data-sub="stats" class="${sub === 'stats' ? 'on' : ''}">Stats</button><button data-sub="history" class="${sub === 'history' ? 'on' : ''}">History</button></div>
@@ -691,8 +697,14 @@ const hist = { user: '', media: '', decision: '', start: 0, total: 0, users: nul
 function userSelect() {
   return `<select class="lh-sel" data-hk="user" aria-label="Filter by user"><option value="">All users</option>${(hist.users || []).map((u) => `<option value="${escHTML(u.id)}" ${String(hist.user) === String(u.id) ? 'selected' : ''}>${escHTML(u.name)}</option>`).join('')}</select>`;
 }
+// Who watched, as pictures to press.
+function people(root) {
+  const at = root?.querySelector('.lv-people');
+  if (at && hist.users?.length) at.replaceChildren(peoplePicker(hist.users, hist.user, (id) => { hist.user = String(id); render(); }));
+}
 function histBar() {
-  const chips = (key, opts) => `<div class="lh-chips" data-hk="${key}">${opts.map(([v, l]) => `<button data-hv="${v}" class="${hist[key] === v ? 'on' : ''}">${l}</button>`).join('')}</div>`;
+  const chips = (key, opts) => `<div class="lh-chips${fresh() ? ' mv-chips' : ''}" data-hk="${key}">${opts.map(([v, l]) => `<button data-nav data-hv="${v}" class="${hist[key] === v ? 'on' : ''}">${l}</button>`).join('')}</div>`;
+  if (fresh()) return `<div class="lv-people"></div><div class="lh-bar">${chips('media', [['', 'Movies and series'], ['movie', 'Movies'], ['episode', 'Series']])}${chips('decision', [['', 'Any way'], ['direct play', 'Direct Play'], ['copy', 'Direct Stream'], ['transcode', 'Transcode']])}</div>`;
   return `<div class="lh-bar">
     ${userSelect()}
     ${chips('media', [['', 'All'], ['movie', 'Movies'], ['episode', 'TV']])}
@@ -710,6 +722,16 @@ function histQS(extra = {}) {
 
 function appendRows(list, rows) {
   let lastDay = list.dataset.lastDay || '';
+  if (fresh()) {
+    list.querySelector('.lh-more')?.remove();
+    for (const r of rows) {
+      const day = dayLabel(r.date);
+      if (day !== lastDay) { const h = document.createElement('h2'); h.textContent = day; list.append(h); lastDay = day; }
+      list.append(historyRow(r, reg('play', r), fmtTime(r.date)));
+    }
+    list.dataset.lastDay = lastDay;
+    return;
+  }
   let html = '';
   for (const r of rows) {
     const day = dayLabel(r.date);
@@ -721,16 +743,18 @@ function appendRows(list, rows) {
   list.insertAdjacentHTML('beforeend', html);
 }
 function addMore(list) {
-  if (hist.start < hist.total) list.insertAdjacentHTML('beforeend', `<button class="lh-more">Load more (${hist.total - hist.start} left)</button>`);
+  if (hist.start < hist.total) list.insertAdjacentHTML('beforeend', `<button class="lh-more${fresh() ? ' hb-b' : ''}" data-nav>Load more (${hist.total - hist.start} left)</button>`);
 }
 
 async function renderHistory(root) {
   if (!hist.users) api('/api/discover/live/users').then((u) => {
     hist.users = u?.users || [];
+    if (fresh()) { people(document.getElementById('liveView')); return; }
     const sel = document.querySelector('#liveView .lh-sel');
     if (sel && hist.users.length) sel.outerHTML = userSelect();
   });
   root.insertAdjacentHTML('beforeend', `${histBar()}<div class="lh-sum"><span class="ls-loading">Loading history…</span></div><div class="lh-list"></div>`);
+  if (fresh()) people(root);
   hist.start = 0;
   const d = await api(`/api/discover/live/history?${histQS({ summary: 1 })}`);
   const sum = root.querySelector('.lh-sum'), list = root.querySelector('.lh-list');
@@ -738,6 +762,7 @@ async function renderHistory(root) {
   if (d.error) { sum.innerHTML = ''; list.innerHTML = `<div class="live-empty">${escHTML(d.error)}</div>`; return; }
   const s = d.summary || {};
   hist.total = d.total || 0;
+  const line = root.querySelector('.bo-sub'); if (line) line.textContent = `${some(s.plays || 0, 'play')}${s.capped ? ' or more' : ''} by ${some((s.users || []).length, 'person', 'people')} in ${statDays === 365 ? 'a year' : `${statDays} days`}, ${long(s.seconds)} watched`;
   sum.innerHTML = `<span><b>${s.plays || 0}${s.capped ? '+' : ''}</b>play${s.plays === 1 ? '' : 's'}</span><span><b>${fmtSecs(s.seconds)}</b>watched</span><span><b>${(s.users || []).length}</b>viewer${(s.users || []).length === 1 ? '' : 's'}</span><div class="lh-split">${splitBar(s.decisions)}</div>`;
   if (!d.rows?.length) { list.innerHTML = `<div class="live-empty">No plays match these filters in the ${daysLabel(statDays)}.</div>`; return; }
   appendRows(list, d.rows);
@@ -830,7 +855,7 @@ function bars(rows, { link } = {}) {
 }
 const box = (icon, title, inner) => `<section class="sd-box"><div class="sd-ph"><span>${icon}</span><h4>${title}</h4></div>${inner}</section>`;
 const tcPct = (dec) => { const t = Object.values(dec || {}).reduce((a, b) => a + b, 0); return t ? Math.round(((dec.transcode || 0) / t) * 100) + '%' : '—'; };
-const userLink = (u) => (u.userId != null ? reg('user', { userId: u.userId, name: u.name }) : '');
+const userLink = (u) => (u.userId != null ? reg('user', { userId: u.userId, name: u.name, thumb: (hist.users || []).find((x) => String(x.id) === String(u.userId))?.thumb || u.thumb }) : '');
 const titleLink = (t) => reg('title', t);
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
@@ -843,7 +868,7 @@ function playSheet(row) {
       kicker: `Played · ${fmtWhen(row.date)}`, title: row.title,
       sub: row.ep ? `${epTag(row)}${row.episodeTitle ? ' · ' + row.episodeTitle : ''}` : '',
       facts: [row.year, row.duration ? `${fmtSecs(row.duration)} watched` : '', `${row.percent}% of runtime`].filter(Boolean).map((x) => `<span>${escHTML(x)}</span>`).join(''),
-      who: `<span class="sd-av">${escHTML((row.user || '?').slice(0, 1).toUpperCase())}</span><span><b>${escHTML(row.user)}</b> on ${escHTML(row.player || row.platform || 'a player')}</span>`,
+      who: `${face({ name: row.user, thumb: row.thumb }, 34).outerHTML}<span><b>${escHTML(row.user)}</b> on ${escHTML(row.player || row.platform || 'a player')}</span>`,
       back
     })}<div class="sd-body"><div class="ls-loading">Loading playback analysis…</div></div>`;
     const body = slot.querySelector('.sd-body');
@@ -910,7 +935,7 @@ function titleSheet(t) {
 // ---------------- User drill-down ----------------
 function userSheet(u) {
   return async (slot, alive, back) => {
-    const art = u.thumb ? `<img class="sd-poster round" src="${escHTML(u.thumb)}" alt="" referrerpolicy="no-referrer">` : '<div class="sd-poster ph round"></div>';
+    const art = fresh() ? face(u, 110).outerHTML : u.thumb ? `<img class="sd-poster round" src="${escHTML(u.thumb)}" alt="" referrerpolicy="no-referrer">` : '<div class="sd-poster ph round"></div>';
     slot.innerHTML = `${sheetHero({ posterHTML: art, kicker: `User · ${daysLabel(statDays)}`, title: u.name, back })}<div class="sd-body"><div class="ls-loading">Loading activity…</div></div>`;
     const body = slot.querySelector('.sd-body');
     const d = await api(`/api/discover/live/history?${new URLSearchParams({ days: statDays, length: 30, summary: 1, user: u.userId })}`);
@@ -931,14 +956,18 @@ function userSheet(u) {
   };
 }
 
-async function renderNow(root) {
+async function renderNow(root, old) {
   const d = await api('/api/discover/live/now');
+  const line = document.querySelector('#liveView .bo-sub');
+  if (!d.error) document.dispatchEvent(new CustomEvent('live:count', { detail: (d.sessions || []).length }));
+  if (line) line.textContent = d.error ? '' : (d.sessions || []).length ? `${some(d.sessions.length, 'person is', 'people are')} watching now` : 'Nobody is watching right now';
   if (d.error) { root.insertAdjacentHTML('beforeend', `<div class="live-empty">${escHTML(d.error)}</div>`); return; }
   const sessions = d.sessions || [];
   latest.clear();
   sessions.forEach((s) => { if (s.sessionKey) latest.set(s.sessionKey, s); });
   syncOpenSheet();
   if (!sessions.length) { root.insertAdjacentHTML('beforeend', `<div class="live-empty">Nobody is watching right now.</div>`); return; }
+  if (fresh()) { const g = nowGrid(sessions, old); if (g !== old) root.append(g); return; }   // the same grid stays where it is
   const grid = document.createElement('div'); grid.className = 'live-grid';
   grid.innerHTML = sessions.map(sessionCard).join('');
   root.appendChild(grid);
@@ -992,6 +1021,7 @@ function platformBadge(name) {
 async function renderStats(root) {
   const d = await api(`/api/discover/live/stats?days=${statDays}`);
   if (d.error) { root.insertAdjacentHTML('beforeend', `<div class="live-empty">${escHTML(d.error)}</div>`); return; }
+  if (fresh()) { root.append(statsPage(d, { reg, platform: platformBadge })); return; }
   const item = (i, art, r, key) => `<div class="stat-item"${key ? ` role="button" tabindex="0" data-ls="${key}" aria-label="More about ${escHTML(r.name || '')}"` : ''}><span class="stat-rank">${i + 1}</span>${art}<span class="stat-name">${escHTML(r.name || '—')}</span><span class="stat-plays">${r.total} plays</span></div>`;
   const col = (title, rows, fn) => `<div class="stat-col"><h4>${title}</h4>${(rows || []).length ? rows.map(fn).join('') : '<div class="row-sub">No data.</div>'}</div>`;
   const titleRow = (media) => (r, i) => {
@@ -1012,13 +1042,13 @@ async function render() {
   injectStyles();
   const root = app(); if (!root) return;
   clearInterval(nowTimer); nowTimer = null;
-  root.innerHTML = `<div id="liveView">${header()}</div>`;
+  root.innerHTML = `<div id="liveView"${fresh() ? ' class="hb bo lv"' : ''}>${header()}</div>`;
   const view = root.querySelector('#liveView');
   view.querySelectorAll('.live-sub button').forEach((b) => b.addEventListener('click', () => { sub = b.dataset.sub; render(); }));
   view.querySelectorAll('.stat-filters button').forEach((b) => b.addEventListener('click', () => { statDays = Number(b.dataset.days); render(); }));
   // Delegated on #liveView because refreshNow() swaps the grid every poll.
   const pick = (e) => {
-    const c = e.target.closest('.live-card[data-key]');
+    const c = e.target.closest('.live-card[data-key], .lv-card[data-key]');
     if (c && c.dataset.key) { e.preventDefault(); openStream(c.dataset.key); return; }
     const l = e.target.closest('[data-ls]');
     if (l) { e.preventDefault(); openReg(l.dataset.ls); return; }
@@ -1035,7 +1065,7 @@ async function render() {
   else if (sub === 'history') await renderHistory(view);
   else await renderStats(view);
 }
-async function refreshNow() { const view = document.getElementById('liveView'); if (!view) return; const old = view.querySelector('.live-grid, .live-empty'); const tmp = document.createElement('div'); await renderNow(tmp); const fresh = tmp.querySelector('.live-grid, .live-empty'); if (old && fresh) old.replaceWith(fresh); else if (fresh) view.appendChild(fresh); }
+async function refreshNow() { const view = document.getElementById('liveView'); if (!view) return; const old = view.querySelector('.live-grid, .live-empty'); const tmp = document.createElement('div'); await renderNow(tmp, fresh() ? old : null); const made = tmp.querySelector('.live-grid, .live-empty'); if (old && made) old.replaceWith(made); else if (made) view.appendChild(made); }
 function isLiveActive() { const b = document.querySelector('.nav-link[data-view="live"]'); return b && b.classList.contains('active'); }
 
 async function toggleTab() {

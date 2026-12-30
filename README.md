@@ -9,13 +9,38 @@ A modern, self-hosted discovery hub and request manager for **Plex** & **Jellyfi
 ## 📸 Screenshots
 
 <p align="center">
-  <img src="docs/screenshots/desktop-home.jpg" alt="NickSeer home page on a computer: a featured title with its artwork, then Trending Movies with the first one open wide" width="800" /><br />
-  <sub>Home: the slideshow, then Trending Movies and Trending Series.</sub>
+  <img src="docs/screenshots/desktop-home.jpg" alt="NickSeer home page on a computer: the menu on the left, a featured title with its artwork, then Trending Movies with the first one open wide" width="800" /><br />
+  <sub>Home: the menu on the left, the slideshow, then Trending Movies and Trending Series.</sub>
 </p>
 
 <p align="center">
   <img src="docs/screenshots/home-for-you.jpg" alt="Picked for you with Breaking Bad and four more titles, and Because you watched with a tab for each title" width="800" /><br />
   <sub>Home, for each person: Picked for you says why, and Because you watched lets you choose the title.</sub>
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/movies.jpg" alt="Movies page: the number one trending movie with its artwork, the next five beside it, and a picture for each genre" width="800" /><br />
+  <sub>Movies: what is trending, a picture for every genre, and collections with one film to go.</sub>
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/collections.jpg" alt="Collections with their artwork: The Matrix, John Wick, The Lord of the Rings and The Dark Knight, each with the films you have and the missing ones" width="800" /><br />
+  <sub>Collections: what you have, what is missing, and one tap to request it.</sub>
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/tv.jpg" alt="TV page with the menu on top: the number one trending series with its artwork, the next five beside it, a picture for each genre and series with one season missing" width="800" /><br />
+  <sub>TV, here with the menu on top: what is trending, genres and series that one season would complete.</sub>
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/ready-to-watch.jpg" alt="Ready to watch: series from the library with the next episode, the seasons already seen and the ones that wait" width="800" /><br />
+  <sub>Ready to watch: your own list, from the episode you are at.</sub>
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/missing-seasons.jpg" alt="Not in library: series with their artwork, a poster for each season you have and a plus on the missing ones" width="800" /><br />
+  <sub>Not in library: the seasons you have, the ones you do not, and one tap to request them.</sub>
 </p>
 
 <p align="center">
@@ -39,8 +64,18 @@ A modern, self-hosted discovery hub and request manager for **Plex** & **Jellyfi
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/library.jpg" alt="Library page with Breaking Bad open: size, quality, plays, the four people who watched it and its seasons" width="800" /><br />
+  <img src="docs/screenshots/library.jpg" alt="Library page, Titles: a title open with its size, quality, plays and the people who watched it" width="800" /><br />
   <sub>Library: what you have, how much space it takes, and who watched it.</sub>
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/not-finished.jpg" alt="Library page, Not finished: cards with the artwork of each title and, for each person, their picture, a bar and what is left" width="800" /><br />
+  <sub>Library, Not finished: what each person started and how much is left.</sub>
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/live-streaming.jpg" alt="Live Streaming page: three people watching now, each with their picture, player, progress and quality" width="800" /><br />
+  <sub>Live Streaming: who is watching now, on what, and how much is left.</sub>
 </p>
 
 <p align="center">
@@ -49,7 +84,7 @@ A modern, self-hosted discovery hub and request manager for **Plex** & **Jellyfi
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/phones.jpg" alt="Three phones showing Picked for you, a movie page and the Box Office page" width="800" /><br />
+  <img src="docs/screenshots/phones.jpg" alt="Three phones showing Picked for you, the Movies page and Live Streaming" width="800" /><br />
   <sub>On the phone: install it like an app.</sub>
 </p>
 
@@ -71,7 +106,9 @@ A modern, self-hosted discovery hub and request manager for **Plex** & **Jellyfi
 - **Quick picks:** *Under two hours*, *Something different*, *Best I already have* and *Surprise me*. They use your own history and library, and work without any AI.
 - **Watch together:** choose who is on the sofa and get movies and series that suit all of you and nobody has seen. Each person joins by themselves first and can stop at any time.
 - **Movies and series together:** AI Suggestions shows both by turns, unless you ask for one of them. Each poster says *In library* when you already have it, or *Requested* when it is on its way.
-- **Posters first on Movies and TV:** both pages open with the posters. While a page loads, you see its shape instead of an empty screen.
+- **Movies page in four parts:** *Discover* shows what is trending, a picture for each genre and collections with one film to go. *Browse* has every movie, with filters for genre, years, IMDb score, length, and what you have or have not seen. *Top 250* is the IMDb list with how many you have and have seen. *Collections* shows which ones you can finish.
+- **TV page in five parts:** *Discover* shows what is trending, a picture for each genre and series with one season to go. *Browse* has every series, with filters for genre, years, IMDb score, still running, ended or miniseries, and what you have or have not started. *Top 250* shows how many of the best series you have. *Ready to watch* is your own list: the series in your library with episodes you have not seen, what you are in the middle of first, and one tap to open them in Plex. *Not in library* compares your library with every season that is out, and you request one season or all of them.
+- **You see the page at once:** while a page loads, you see its shape instead of an empty screen.
 - **Up-to-date IMDb ratings:** scores come from the ratings file IMDb publishes every day, so new releases show theirs too. No key or account is needed. Information courtesy of IMDb (https://www.imdb.com), used with permission, for personal and non-commercial use.
 - **Box Office:** two lists, This weekend and All time, each with the top three on a podium and the rest as cinema tickets. See what every movie made, who went up or down, and what you already have, and request the rest with one tap. Choose the country in Settings.
 - **Box office places on a movie's page:** a movie in the weekend top 10 shows its place, such as #3 this weekend, and one in the worldwide top 20 of all time shows it beside its revenue. Tap either to open that list. The figures come from Box Office Mojo and keep themselves up to date.
@@ -85,8 +122,9 @@ A modern, self-hosted discovery hub and request manager for **Plex** & **Jellyfi
 - **Not interested and Seen it:** two buttons on the titles suggested to you, on Home and in AI Suggestions. NickSeer stops suggesting that title to you. *Seen it* is also on the IMDb Top 250 lists, so you can mark what you watched before Plex, and it helps your suggestions. Press again to undo.
 - **Top 10 by streaming service:** the Streaming tab shows Netflix's own weekly Top 10 for your country, and the most popular titles on Disney+, Prime Video, HBO Max and Apple TV+ according to TMDB. A movie or series on one of these lists shows its place on its page; tap it to open the list.
 - **Search titles and people:** the search bar finds movies, TV shows, actors and directors. Matching people appear in their own row above the titles — tap one to open their page and filmography.
-- **Roomier search box:** on a computer it uses the free space next to the menu.
-- **Menu that always fits:** on smaller windows and tablets, menu words that have no room move under a *More* button, so no page is ever out of reach.
+- **Search box at the top:** always in the same place on a computer, above every page.
+- **Menu on the left or on top:** on computers, tablets and TVs everyone chooses their own place for it, in the profile menu or in *Settings › General*. On the left every page has its own icon and name. Close it to icons only when you want more room, and NickSeer remembers. Admins see how many people are watching and how many requests wait. Phones keep the bar at the bottom.
+- **Fits every monitor:** letters, posters and windows grow with the screen, from a small laptop to 4K.
 - **Own fonts:** NickSeer serves its own fonts, so the page opens right away and nothing is asked from Google Fonts.
 
 ### 📱 2. Native Mobile App Experience (PWA) & Cloudflare Ready
@@ -130,14 +168,15 @@ A modern, self-hosted discovery hub and request manager for **Plex** & **Jellyfi
 - **Welcome for new people:** the first time someone signs in, a short page shows what they can do. It appears once.
 - **Sign in with Face ID / Touch ID / Windows Hello:** after signing in once, add a passkey from the profile menu and use your device's unlock from then on. Requires the site to be served over https.
 - **Profile rules:** admins see every profile and can browse as any of them; standard users only ever see and use their own. The list of accounts is not shown to anyone who is signed out.
-- **View as a user:** when an admin picks a standard user's profile, NickSeer switches to that user for real — same Home, same request window, and requests go into the approval queue under their name. A "Back to <admin>" button in the top bar returns to the admin account without signing in again. The view-as session cannot change that user's sign-in or notification devices, and it ends after 12 hours.
+- **View as a user:** when an admin picks a standard user's profile, NickSeer switches to that user for real — same Home, same request window, and requests go into the approval queue under their name. A "Back to <admin>" button, always in view, returns to the admin account without signing in again. The view-as session cannot change that user's sign-in or notification devices, and it ends after 12 hours. If the device belongs to that person, choose "This device belongs to …" instead: it signs them in there and signs the admin out, so there is no way back to the admin account from there. Useful for family members with a local Plex account, who have no Plex sign-in of their own.
 
 ### 📥 6. Request Management & Approvals Workflow
 - **Automated Routing:** Automatically checks Plex library availability; if missing, routes requests directly to Radarr (Movies) or Sonarr (TV).
 - **Admin Approvals Queue:** Dedicated tabs (`⏳ Pending`, `✓ Approved`, `✕ Declined`, `All`) with live badge counts and inline request editing (*quality profiles, root folder paths, tags*).
 - **Report a problem:** wrong subtitles, no sound or a bad picture? Press the button on a title you own. The admins get a message, and you hear back when it is solved.
 - **Library page (admins):** every movie and series on your Plex with its size, quality, when it was added, how often it was played and when it was last watched. See what nobody ever watched, what has not been touched for months or years, and which titles take the most space. Works with Tautulli, Plex, or both together.
-- **Who watched it (admins):** each title in the Library shows the people who watched it with their Plex picture, how far they got, how long they watched and when they last did. Only admins can see this.
+- **Who watched it (admins):** each title in the Library shows the people who watched it with their Plex picture, how far they got, how long they watched and when they last did. The first page shows who watches the most. Only admins can see this.
+- **Not finished (admins):** every movie and series somebody started and did not finish, for everyone on the server. Each card shows the person with their Plex picture, how much is left and when they last watched. Choose one person, only movies or series, or what was left more than six months ago.
 - **Duplicates (admins):** titles you have twice, with every file's quality, size and full path, and which one Radarr or Sonarr uses. NickSeer only shows them and never deletes a file.
 - **Simple requests for users:** non-admin users pick a quality — **4K Ultra HD**, **Full HD 1080p** or **Any** — and whether it's a Movie or Documentary (TV Series or Docuseries for shows). They see one total of free storage instead of your folders and profiles. NickSeer suggests the matching profile (4K → your 4K HDR profile, 1080p → your 1080p MID profile) and sends documentaries to your documentaries folder; you see the picks as coloured tags in Requests and can change the suggestion before approving.
 
@@ -155,18 +194,20 @@ A modern, self-hosted discovery hub and request manager for **Plex** & **Jellyfi
 - **One clean design everywhere:** the same lettering, colours and simple layout on every page, from Home and Collections to the request window, Live Streaming, System Info, Settings and sign-in, on desktop, tablet and phone. Prefer the earlier look? An admin can switch all of NickSeer back under *Settings › General › Design*.
 - **Easy settings:** one page per service with plain explanations, and a list that shows at a glance what is not set up yet. On a phone it works like the phone's own settings: pick a page from the list, change it, go back.
 - **Cast & Crew Pages:** tap anyone in a title's cast to open their page. Their photo, age, birthplace and an expandable biography sit beside a grid of everything they have worked on. Tabs switch between what they are *known for*, what you already have, all titles, films, series, what is *coming up* (with its release date, or none yet) and their work *behind the camera*. Every title shows its rating and whether it is in your library or requested, with a **Request** button when it is neither, and lists sort by newest, oldest, most popular, top rated, lowest rated or A–Z. Back returns to the same tab at the spot you left. "Known for" is ranked by real roles: talk-show and guest appearances are left out, and directors and writers lead with the work they made.
+- **Directors too:** under the cast, every movie shows its director, and every series shows who created it and who directed most of its episodes. Tap one to open the same full page an actor has, with a *Directed* tab you can sort by rating. Someone who both acts and directs opens on what they directed.
 
 ### 🔔 9. Automated Notifications (Telegram & Discord) & Hardware Telemetry
 - **Instant Alerts:** Dispatches rich notification cards to **Telegram** and **Discord** for request events (Pending, Approved, Declined, Available).
 - **Push notifications to your phone:** turn them on from the profile menu. Admins are told about new requests; requesters are told when theirs is approved, declined or available. No third-party service or account is needed. On iPhone this requires the app to be installed to the Home Screen (iOS 16.4 or later).
 - **Host Telemetry & Monitoring:** Live CPU utilization, thermal sensor monitoring, RAM telemetry, and sustained temperature threshold alerts.
+- **Live Streaming with faces (admins):** *Now Watching* shows each person with their Plex picture, the player, the place, how much is left and the quality. *Stats* shows who watched the most and who watched each popular title. *History* goes day by day, and you can press a person to see only theirs.
 - **Where people are watching from:** the details of a live or past stream show the viewer's approximate place (city, region and country), or *Home* when they are on your own network. It is looked up through your own Tautulli from their internet address, so a VPN or mobile connection can show a different place.
 - **System Info at a glance:** processor, memory, storage and NickSeer itself side by side, and a health list with each service's own logo that says in words when one has a problem.
 - **What's using CPU & RAM:** tap the CPU or RAM card in System Info to see every running container with its CPU share and memory, sorted by CPU or RAM, highest or lowest first. Optional: it needs read access to Docker's statistics (see the commented lines in `docker-compose.yml`).
 
 ### 🎬 10. Movie Collections & Franchise Browser
 - **Collections on the Movie Page:** a film that belongs to a collection shows the whole collection: its artwork, how many of the films you have, every film in release order with its status and rating, and one button to request the missing ones.
-- **Franchise Sagas:** Interactive collection browsing with complete franchise completion tracking and batch requesting.
+- **Collections page:** each collection with its artwork, a bar with the films you have, and the missing ones ready to request, one by one or all together. Open one to see every film in order with its year, rating and box office. Admins also see who watched each film.
 
 ### 🗓️ 11. Coming Soon by Streaming Service
 - **"Coming to…" rows:** upcoming series and films for each streaming service available in your region, built from the service's own networks and studios — new series first, then returning series with new episodes on the way.

@@ -22,7 +22,7 @@
 
 import http from 'http';
 import crypto from 'crypto';
-import { buildPersonView } from '../../server/services/personview.js';
+import { buildPersonView, pickMakers, seriesDirectors } from '../../server/services/personview.js';
 import { sumStorage } from '../../server/lib/quality.js';
 import { allTimeRank, allTimeTop, topWeekend, weekendView } from '../../server/services/boxoffice.js';
 import { serviceRows, titleRanks } from '../../server/services/streamcharts.js';
@@ -119,7 +119,13 @@ let sbLikes = [];         // titles picked on Home
 // that reads config (the TMDB key) and uses the network; every stubbed service
 // (Plex, Radarr, Sonarr, notifications) stays stubbed, and nothing is written.
 const REAL_ART = process.argv.includes('--real-art');
-let realTmdb = null;
+// "Ready to watch" through the real browse.js: two made-up people, each with their own.
+async function sbReady(b, HELD, me) {
+  const w = (await import('../../server/services/watched.js')).default, SEEN = me.user === 'maria' ? { 1668: 2, 1399: 7 } : { 66732: 2.5, 1396: 3, 82856: 2, 100088: .4, 71446: 1, 2316: 5 }, order = Object.keys(SEEN);
+  w.seriesOf = async () => Object.fromEntries(Object.entries(HELD).map(([id, l]) => { let left = SEEN[id] || 0, next = null; const seasons = Object.fromEntries([...l].map((n) => { const part = Math.min(1, Math.max(0, left)), seen = Math.floor(8 * part); left -= 1; if (seen < 8) next ||= { season: Number(n), episode: seen + 1 }; return [n, { key: '1', of: 8, seen }]; })); return [id, { last: SEEN[id] ? 99 - order.indexOf(id) : 0, added: Number(id), seasons, next }]; }));
+  return b.ready('x', { ...me, map: Object.fromEntries(Object.keys(HELD).map((id) => ['tv:' + id, { ratingKey: id, type: 'show', title: 'Show ' + id, machineIdentifier: 'x' }])) });
+}
+let realTmdb = null, sbTvChart = null, sbTvNow = null;
 let sbHomePage = 'blocks';    // Settings › General › Home page
 let sbTitlePage = 'new';      // Settings › General › Design
 const sbAsked = new Set();    // movie ids requested through the collection window
@@ -272,6 +278,9 @@ function liveNow() {
 // module only reads config when a Tautulli call is made, which never happens
 // here). Covers every transcode cause the analysis sheet explains.
 const TAUT = await import('../../server/services/tautulli.js');
+const sbPic = (a, b) => 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><rect width="40" height="40" fill="${a}"/><circle cx="20" cy="16" r="7" fill="${b}"/><path d="M6 40a14 14 0 0 1 28 0" fill="${b}"/></svg>`);
+// One without a picture and one whose picture does not load.
+const H_FACE = (id) => ({ 11: sbPic('#2f6f62', '#e9d3b4'), 12: 'http://127.0.0.1:9/missing.png', 13: sbPic('#8a4b5e', '#f3d9c9') }[id] || '');
 const H_USERS = [[11, 'alex'], [12, 'NickLn'], [13, 'Maria'], [14, 'Guest']];
 const H_PLAYERS = [['webOS', 'LG OLED65C1', 'Plex for LG'], ['Tizen', 'Samsung TV', 'Plex for Samsung'], ['Android', 'Pixel 8', 'Plex for Android'], ['iOS', 'iPhone', 'Plex for iOS'], ['Chrome', 'Chrome', 'Plex Web'], ['tvOS', 'Apple TV', 'Plex for Apple TV'], ['Roku', 'Roku Ultra', 'Plex for Roku'], ['Xbox', 'Xbox Series X', 'Plex for Xbox'], ['Windows', 'PC', 'Plex for Windows'], ['Playstation', 'PS5', 'Plex for PlayStation']];
 // [video_decision, audio_decision, transcode_decision, extra raw stream fields]
@@ -320,7 +329,7 @@ function liveHistory(url) {
     && (!q.get('ratingKey') || String(r.rating_key) === q.get('ratingKey'))
     && (!q.get('showKey') || String(r.grandparent_rating_key) === q.get('showKey'))
     && (!q.get('media') || r.media_type === q.get('media'))
-    && (!q.get('decision') || r.transcode_decision === q.get('decision'))).map(TAUT.historyRow);
+    && (!q.get('decision') || r.transcode_decision === q.get('decision'))).map((r) => ({ ...TAUT.historyRow(r), thumb: H_FACE(r.user_id) }));
   const posterOf = (name) => allItems.find((x) => x.title === name);
   const decorate = (r) => { const m = posterOf(r.title || r.name); return { ...r, poster: m?.poster || null, tmdbId: m?.id || null, tmdbMedia: m?.media || null, backdrop: m?.backdrop || null }; };
   const start = Number(q.get('start') || 0), length = Number(q.get('length') || 50);
@@ -337,10 +346,10 @@ function liveStats() {
   const tv = allItems.filter((x) => x.media === 'tv').slice(0, 7);
   return {
     days: 30,
-    topMovies: mv.map((m, i) => ({ name: m.title, total: 7 - i, year: m.year, ratingKey: H_RAW.find((r) => r.media_type === 'movie' && r.title === m.title)?.rating_key || null, poster: m.poster, id: m.id, media: 'movie' })),
-    topTv: tv.map((m, i) => ({ name: m.title, total: 30 - i * 3, year: m.year, ratingKey: 100 + i, poster: m.poster, id: m.id, media: 'tv' })),
+    topMovies: mv.map((m, i) => ({ people: H_USERS.slice(0, 1 + i % 4).map(([id, name]) => ({ name, thumb: H_FACE(id), plays: 1 })), name: m.title, total: 7 - i, year: m.year, ratingKey: H_RAW.find((r) => r.media_type === 'movie' && r.title === m.title)?.rating_key || null, poster: m.poster, id: m.id, media: 'movie' })),
+    topTv: tv.map((m, i) => ({ people: H_USERS.slice(i % 3).map(([id, name]) => ({ name, thumb: H_FACE(id), plays: 2 })), name: m.title, total: 30 - i * 3, year: m.year, ratingKey: 100 + i, poster: m.poster, id: m.id, media: 'tv' })),
     // One working avatar, one broken link (initial must take over), two without.
-    topUsers: H_USERS.map(([id, name], i) => ({ name, total: 50 - i * 9, userId: id, thumb: i === 0 ? 'http://localhost:5099/sandbox-poster/1003.svg' : i === 1 ? 'http://localhost:5099/missing-avatar.png' : '' })),
+    topUsers: H_USERS.map(([id, name], i) => ({ name, total: 50 - i * 9, seconds: 172800 - i * 42000, userId: id, thumb: H_FACE(id) })),
     topPlatforms: H_PLAYERS.map(([p], i) => ({ name: p, total: 90 - i * 8 }))
   };
 }
@@ -493,6 +502,7 @@ function sbApi(pathname, url, body, req) {
     const t = SB_USERS.find((x) => x.username.toLowerCase() === String(body?.username || '').toLowerCase());
     if (!t) return { ok: false, error: 'No such account.' };
     if (t.role === 'admin') return { ok: false, error: 'That account is an admin.' };
+    if (body?.stay === true) return { ok: true, token: `sb:${t.username}`, user: pub(t) };
     return { ok: true, token: `sb:va:${t.username}:${me.username}`, user: { ...pub(t), actingAdmin: me.username } };
   }
   if (pathname === '/api/public/bootstrap') {
@@ -540,7 +550,7 @@ function sbCollection(col, parts) {
 // Nothing is asked of Plex, Radarr or Sonarr: odd ids are 'in the library'.
 const SB_LOGOS = { netflix: '/gkBLKY6aHLKHmlyUlZW21l6hW4X.png', disney: '/iLCmLLMD70OxdD9URgc9pHUpwV.png' };
 async function realDetail(media, id) {
-  const d = await realTmdb.details(media, id), img = realTmdb.img, own = Number(id) % 2 === 1;
+  const d = await realTmdb.details(media, id, media === 'tv' ? 'aggregate_credits' : ''), img = realTmdb.img, own = Number(id) % 2 === 1;
   const mini = (c) => ({ id: c.id, media, title: c.title || c.name, year: (c.release_date || c.first_air_date || '').slice(0, 4), overview: c.overview, poster: img(c.poster_path), backdrop: img(c.backdrop_path, 'w1280'), rating: c.vote_average });
   const net = d.networks?.[0], prov = d['watch/providers']?.results?.US?.flatrate?.[0];
   const trailer = (d.videos?.results || []).find((v) => v.site === 'YouTube' && v.type === 'Trailer');
@@ -557,6 +567,7 @@ async function realDetail(media, id) {
     seasons: (d.seasons || []).map((s) => ({ season_number: s.season_number, name: s.name, episode_count: s.episode_count, air_date: s.air_date || '' })),
     collection: d.belongs_to_collection ? { id: d.belongs_to_collection.id, name: d.belongs_to_collection.name, backdrop: img(d.belongs_to_collection.backdrop_path, 'original') } : null,
     cast: d.credits.cast.slice(0, 16).map((c) => ({ id: c.id, name: c.name, character: c.character, photo: img(c.profile_path, 'w185') })),
+    makers: pickMakers({ ...d, series_directors: seriesDirectors(d.aggregate_credits) }, media, { img }),
     recommendations: d.recommendations.results.map(mini), similar: []
   };
 }
@@ -571,7 +582,7 @@ const more = (i) => ({ ...i, minutes: i.media === 'movie' ? 88 + (Number(i.id) *
 const dated = (c, i) => (i % 5 === 3 && sbSoon.length ? more(sbSoon[(i * 3 + (i % 10 === 8 ? 0 : 1)) % sbSoon.length]) : i % 5 === 3 ? { ...c, ...(i % 10 === 8 ? { rating: undefined, imdbRating: undefined } : {}), date: new Date(Date.now() + (i % 10 === 8 ? 75 : -20) * 86400000).toISOString().slice(0, 10) } : c);
 const byName = new Map(), nameIt = (i) => byName.set(`${i.media}:${i.id}`, i);
 allItems.forEach(nameIt);
-let sbDeck = null, sbSoon = [], sbBox = null;
+let sbChart = null, sbDeck = null, sbSoon = [], sbBox = null;
 // The real weekend chart, read once.
 const sbWeekend = () => (sbBox ||= topWeekend().then((bo) => ({ source: bo.source, area: bo.area, asked: bo.asked, days: bo.days, items: weekendView(bo) })).catch((e) => { sbBox = null; console.log('[box]', e.message); return { error: e.message, items: [] }; }));
 if (REAL_ART) {
@@ -683,8 +694,47 @@ function api(pathname, url, body, req) {
   // renderCategory() reads trend.movies / trend.tv, and the IMDb rail is a
   // Top *250* — the Movies/TV tabs are far heavier than Home, which is where
   // Nick reports the page seizing up. Match that shape.
+  if (pathname === '/api/discover/trending' && REAL_ART && realTmdb) {
+    const G = [28, 35, 18, 27, 878, 53, 16, 10749];
+    const film = allItems.slice(0, 40).map((x) => ({ genre_ids: [G[x.id % 8], G[(x.id >> 3) % 8]], ...x }));
+    return (sbTvNow ||= realTmdb.trending('tv', 'week')).catch(() => ({ results: [] })).then((tv) => ({ movies: film, tv: tv.results.map((c) => ({ id: c.id, media: 'tv', title: c.name, year: String(c.first_air_date || '').slice(0, 4), overview: c.overview, poster: realTmdb.img(c.poster_path), backdrop: realTmdb.img(c.backdrop_path, 'w1280'), rating: c.vote_average, genre_ids: c.genre_ids })), items: film }));
+  }
   if (pathname === '/api/discover/trending') {
-    return { movies: allItems.slice(0, 40), tv: allItems.slice(40, 80), items: allItems.slice(0, 40) };
+    { const G = [28, 35, 18, 27, 878, 53, 16, 10749], w = (l) => l.map((x) => ({ genre_ids: [G[x.id % 8], G[(x.id >> 3) % 8]], ...x })); return { movies: w(allItems.slice(0, 40)), tv: w(allItems.slice(40, 80)), items: w(allItems.slice(0, 40)) }; }
+  }
+  // The Movies page, through the real browse.js with a made-up person.
+  if (pathname.startsWith('/api/discover/movies/')) {
+    const me = { mixed: false, owned: (c) => Number(c.id) % 3 === 0, seenIt: (c) => Number(c.id) % 4 === 0, finished: (c) => Number(c.id) % 4 === 0, entryOf: () => null, visible: () => true, map: Object.fromEntries(allItems.filter((x) => x.media === 'movie' && Number(x.id) % 3 === 0).map((x) => ['movie:' + x.id, { ratingKey: x.id, title: x.title, year: x.year, genres: ['Action'], score: 7 }])) };
+    const what = pathname.split('/').pop(), films = allItems.filter((x) => x.media === 'movie'), fail = (e) => ({ error: e.message, items: [] });
+    if (sbHome === 'fail') return { error: 'TMDB does not answer', items: [], tiles: [], all: [] };
+    if (REAL_ART && realTmdb) return import('../../server/services/browse.js').then(async (b) => (what === 'genres' ? b.genres() : what === 'browse' ? b.movies('', Object.fromEntries(url.searchParams), me)
+      : { source: 'imdb-list', ...(await b.top('', (await (sbChart ||= realTmdb.imdbTop('movie', 250))).items.map((c, i) => ({ rank: i + 1, id: c.id, media: 'movie', title: c.title, year: String(c.release_date || '').slice(0, 4), poster: realTmdb.img(c.poster_path), backdrop: realTmdb.img(c.backdrop_path, 'w1280'), overview: c.overview, rating: c.vote_average, imdbRating: Math.round((9.3 - i * 0.005) * 10) / 10 })), me)) })).catch(fail);
+    if (what === 'genres') return { tiles: ['Action', 'Comedy', 'Thriller', 'Drama'].map((name, i) => ({ id: [28, 35, 53, 18][i], name, backdrop: films[i].backdrop })), all: [{ id: 28, name: 'Action' }, { id: 35, name: 'Comedy' }] };
+    if (what === 'browse') { const at = (Number(url.searchParams.get('page')) || 1) - 1, own = url.searchParams.get('show') === 'own', l = films.map((x) => ({ ...x, inLibrary: Number(x.id) % 3 === 0 })).filter((x) => !own || x.inLibrary); return { items: l.slice(at * 36, at * 36 + 36), total: l.length, next: (at + 1) * 36 < l.length ? at + 2 : null }; }
+    const l = films.slice(0, 250).map((x, i) => ({ ...x, rank: i + 1, inLibrary: me.owned(x), seen: me.finished(x), minutes: 100 + i })); return { source: 'imdb-list', items: l, have: l.filter((x) => x.inLibrary).length, seen: l.filter((x) => x.seen).length };
+  }
+  // The TV page: the real browse.js too, with made-up seasons on the shelf.
+  if (pathname.startsWith('/api/discover/shows/')) {
+    const mine = (c) => Number(c.id) % 3 === 0, me = { mixed: false, owned: mine, seenIt: (c) => Number(c.id) % 4 === 0, finished: (c) => Number(c.id) % 4 === 0, entryOf: () => null, visible: () => true, map: {} };
+    const what = pathname.split('/').pop(), list = allItems.filter((x) => x.media === 'tv'), fail = (e) => ({ error: e.message });
+    if (sbHome === 'fail') return { error: 'TMDB does not answer', ...(what === 'seasons' ? {} : { items: [], tiles: [], all: [] }) };
+    const HELD = { 1399: '1234567', 1396: '1235', 66732: '123', 2316: '12456789', 1668: '3456', 82856: '12', 94997: '1', 60059: '123456', 87108: '1', 71446: '1245', 1402: '1234567', 100088: '1' };
+    if (REAL_ART && realTmdb) return import('../../server/services/browse.js').then(async (b) => {
+      if (what === 'genres') return b.genres(false, 'tv');
+      if (what === 'browse') return b.shows('', Object.fromEntries(url.searchParams), { ...me, map: Object.fromEntries(Object.keys(HELD).map((id) => ['tv:' + id, { ratingKey: id, type: 'show', title: 'Show ' + id, genres: ['Drama'], score: 8 }])) });
+      if (what === 'top') return { source: 'acclaimed-tv', ...(await b.top('', (await (sbTvChart ||= realTmdb.imdbTop('tv', 250))).items.map((c, i) => ({ rank: i + 1, id: c.id, media: 'tv', title: c.name, year: String(c.first_air_date || '').slice(0, 4), poster: realTmdb.img(c.poster_path), backdrop: realTmdb.img(c.backdrop_path, 'w1280'), overview: c.overview, rating: c.vote_average, imdbRating: Math.round((9.4 - i * 0.005) * 10) / 10 })), me, 'tv')) };
+      if (what === 'ready') return sbReady(b, HELD, { ...me, user: url.searchParams.get('userId') || '' });
+      const plex = (await import('../../server/services/plex.js')).default, arr = (await import('../../server/services/arr.js')).default;
+      plex.allSeasons = async () => Object.fromEntries(Object.entries(HELD).map(([id, l]) => [id, Object.fromEntries([...l].map((n) => [n, 1]))])); plex.seasonCounts = async (id) => Object.fromEntries([...HELD[id]].map((n) => [n, 6])); arr.seasonCatalog = async () => null;
+      return b.seasons('', { ...me, map: Object.fromEntries(Object.keys(HELD).map((id) => ['tv:' + id, { ratingKey: id, type: 'show', title: 'Show ' + id }])) });
+    }).catch(fail);
+    if (what === 'genres') return { tiles: ['Action and adventure', 'Comedy', 'Crime', 'Drama'].map((name, i) => ({ id: [10759, 35, 80, 18][i], name, backdrop: list[i].backdrop })), all: [] };
+    if (what === 'browse') { const at = (Number(url.searchParams.get('page')) || 1) - 1, own = url.searchParams.get('show') === 'own', l = list.map((x) => ({ ...x, inLibrary: mine(x) })).filter((x) => !own || x.inLibrary); return { items: l.slice(at * 36, at * 36 + 36), total: l.length, next: (at + 1) * 36 < l.length ? at + 2 : null }; }
+    if (what === 'top') { const l = list.slice(0, 250).map((x, i) => ({ ...x, rank: i + 1, inLibrary: mine(x), seen: me.finished(x), seasonCount: 1 + i % 9 })); return { source: 'imdb-list', items: l, have: l.filter((x) => x.inLibrary).length, seen: l.filter((x) => x.seen).length }; }
+    const part = (states) => [...states].map((s, i) => ({ n: i + 1, poster: '', state: { o: 'own', m: 'miss', a: 'asked' }[s] }));
+    if (what === 'ready') return sbHome === 'nobody' ? { nobody: true, items: [], done: 0 } : sbHome === 'empty' ? { items: [], done: 12 } : { done: 4, items: ['ssn', 'spn', 'nn', 'ssssssssspnn', 'p', 'n', 'sn'].map((s, i) => ({ ...list[i], inLibrary: true, started: /[sp]/.test(s), last: 9 - i, left: 8 * s.replace(/s/g, '').length, link: 'https://app.plex.tv/desktop/', next: { season: s.search(/[pn]/) + 1, episode: 1 }, seasons: [...s].map((x, j) => ({ n: j + 1, of: 8, seen: { s: 8, p: 3, n: 0 }[x], poster: '', link: 'https://app.plex.tv/desktop/', state: { s: 'seen', p: 'part', n: 'new' }[x] })) })) };
+    if (sbHome === 'empty') return { items: [], asked: [], complete: 0, unread: 0 };
+    return { items: ['oomo', 'oom', 'omm', 'oooooooommmmo', 'om', 'ommmm', 'ooma'].map((s, i) => ({ ...list[i], over: i % 2 === 0, mine: i < 3, seasons: part(s) })), asked: [{ ...list[8], over: false, mine: false, seasons: part('ooa') }], complete: 31, unread: 0 };
   }
   if (pathname === '/api/discover/imdb-top') {
     const pool = [];
@@ -794,6 +844,7 @@ function api(pathname, url, body, req) {
       // Real cast shape (name/photo/character). Every fourth has no headshot so
       // the initials placeholder is exercised alongside photos.
       cast: allItems.slice(0, 14).map((c, i) => ({ id: 9000 + i, name: c.title, photo: i % 4 === 3 ? null : c.poster, character: i === 2 ? 'Sergeant Davis Tubbs the Second' : `Role ${i}`, job: 'Actor' })),
+      makers: detail[1] === 'tv' ? [{ id: 9101, name: 'Casey Creator', character: 'Creator, 5 episodes', photo: allItems[5].poster }, { id: 9102, name: 'Drew Director', character: '1 episode', photo: null }] : [{ id: 9103, name: 'Jane Director', character: 'Director', photo: null }],
       recommendations: allItems.slice(20, 50),
       similar: allItems.slice(50, 80),
       productionCountries: [{ iso_31661: 'US', name: 'United States' }],
@@ -833,10 +884,10 @@ function api(pathname, url, body, req) {
     });
   }
 
-  if (pathname === '/api/discover/live/now') return liveNow();
+  if (pathname === '/api/discover/live/now') { const n = liveNow(); for (const s of n.sessions || []) s.userThumb = H_FACE((H_USERS.find((u) => u[1] === s.user) || [])[0]); return n; }
   if (pathname === '/api/discover/live/stats') return liveStats();
   if (pathname === '/api/discover/live/history') return liveHistory(url);
-  if (pathname === '/api/discover/live/users') return { users: H_USERS.map(([id, name]) => ({ id, name })) };
+  if (pathname === '/api/discover/live/users') return { users: H_USERS.map(([id, name]) => ({ id, name, thumb: H_FACE(id) })) };
   if (pathname.startsWith('/api/discover/live/play/')) { const raw = H_STREAM.get(pathname.split('/').pop()); return raw ? { detail: TAUT.sessionDetail(raw) } : { error: 'no stream data for this play' }; }
 
   // Person sheet. Both branches go through the real buildPersonView(), so the

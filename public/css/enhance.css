@@ -2334,9 +2334,14 @@ body {
 /* ==========================================================================
    📱 STANDALONE PWA DISPLAY MODE (HOME SCREEN BOOKMARK EXPERIENCE)
    ========================================================================== */
+/* overscroll-behavior sits on <html> only. <body> has overflow-y: auto and so
+   is a scroll container of its own with nothing to scroll; with `none` on it,
+   Chrome 144+ (Android) stops every swipe there and the installed PWA cannot
+   be scrolled. iPhones keep it on <body> as before. */
 @media (display-mode: standalone) {
+  html { overscroll-behavior-y: none !important; }
+  @supports (-webkit-touch-callout: none) { body { overscroll-behavior-y: none !important; } }
   html, body {
-    overscroll-behavior-y: none !important;
     -webkit-touch-callout: none !important;
     -webkit-user-select: none !important;
     user-select: none !important;
