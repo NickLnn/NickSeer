@@ -475,3 +475,14 @@ html.ns-look .lv .lh-sum > span { display: none; } html.ns-look .lv .lh-split { 
 @media (max-width: 700px) { .lv-hp small span { display: none; } .lv-hw b { display: inline; font-weight: 400 !important; font-size: 14px !important; } .lv .lv-hr .lv-hw small { display: inline; } .lv-hw b::after { content: ", "; } .lv-hw { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .lb-tabs { overflow-x: auto; scrollbar-width: none; } .lb-tabs button { flex: 1 0 auto; padding: 0 9px; white-space: nowrap; font-size: 14px; } .lb-tabs b { margin-left: 5px; padding: 1px 6px; } }
 @media (max-width: 385px) { .lb-tabs button { padding: 0 6px; font-size: 13px; } .lb-tabs b { margin-left: 4px; padding: 0 5px; } }
+
+/* ---- Trakt: connecting it, and the question for a whole series (trakt.js) ---- */
+.tk .rp-t { margin-bottom: 14px; } .tk > p:not([class]) { margin: 0 0 4px; line-height: 1.5; } .tk h2 { padding-right: 40px; } .tk:focus { outline: 0; }
+.tk-l { margin: 0; padding-left: 18px; line-height: 1.5; } .tk-l li + li { margin-top: 6px; }
+.tk-b { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; } .tk-b .hb-b { min-height: 44px; text-decoration: none; } .tk-b .hb-b:disabled { opacity: .55; cursor: default; }
+.tk-note { margin: 18px 0 0; color: #9297a0; font-size: 13px; } .tk-bad { margin: 14px 0 0; color: #ff9d8f; }
+.tk-code { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px 12px 18px; border-radius: 10px; background: #0f1012; } .tk-code b { font-size: 30px; font-weight: 600; letter-spacing: .12em; user-select: all; }
+.tk-addr { margin: 14px 0 0; color: #b6bac1; font-size: 14px; line-height: 1.45; } .tk-wait { margin: 10px 0 0; color: #b6bac1; font-size: 14px; }
+.tk-s { display: grid; gap: 1px; overflow: hidden; border-radius: 10px; background: #2a2d32; } .tk-s div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 14px; padding: 12px 14px; background: #202327; } .tk-s span { color: #b6bac1; } .tk-s b { font-weight: 500; }
+html[data-input="keys"] .tk :is(.hb-b, .rp-x):focus { outline: 3px solid #fff; outline-offset: 2px; }
+@media (max-width: 480px) { .tk-b .hb-b { flex: 1 1 100%; } .tk-code b { font-size: 26px; } }

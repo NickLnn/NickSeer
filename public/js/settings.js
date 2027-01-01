@@ -1,5 +1,6 @@
 import { menuPlace, setMenuPlace, canChoose } from './menuplace.js';
 import { brandSvg } from './logos.js';
+import { TRAKT_ICON } from './trakt.js';
 export const LOGOS = {
   "tmdb": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 512 512\" width=\"24\" height=\"24\"><defs><linearGradient id=\"tmdbg\" x1=\"0\" x2=\"1\" y1=\"0\" y2=\"1\"><stop offset=\"0%\" stop-color=\"#01b4e4\"/><stop offset=\"100%\" stop-color=\"#90cea1\"/></linearGradient></defs><rect width=\"512\" height=\"512\" rx=\"110\" fill=\"#0d253f\"/><rect x=\"64\" y=\"176\" width=\"384\" height=\"160\" rx=\"80\" fill=\"url(#tmdbg)\"/><text x=\"256\" y=\"285\" font-family=\"'Inter',system-ui,sans-serif\" font-weight=\"900\" font-size=\"92\" fill=\"#0d253f\" text-anchor=\"middle\" letter-spacing=\"4\">TMDB</text></svg>",
   "imdb": "<svg viewBox=\"0 0 192 110\" width=\"28\" height=\"16\" xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"192\" height=\"110\" rx=\"22\" fill=\"#F5C518\"/><text x=\"96\" y=\"82\" font-family=\"'Impact','Arial Black',sans-serif\" font-weight=\"900\" font-size=\"76\" fill=\"#000000\" text-anchor=\"middle\" letter-spacing=\"-2\">IMDb</text></svg>",
@@ -18,6 +19,7 @@ export const LOGOS = {
 };
 // The brands' own artwork in place of the hand-drawn versions above.
 LOGOS.imdb = brandSvg('imdb', 15);
+LOGOS.trakt = TRAKT_ICON;
 LOGOS.tmdb = brandSvg('tmdb', 20);
 LOGOS.radarr = brandSvg('radarr', 24);
 
@@ -31,6 +33,7 @@ const TABS = [
   { group: 'Movies and series', items: [
     { id: 'tmdb', label: 'TMDB', desc: 'Titles, posters, cast and where to watch.' },
     { id: 'imdb', label: 'IMDb', desc: 'IMDb scores and the Top 250 lists.' },
+    { id: 'trakt', label: 'Trakt', desc: 'What people watched elsewhere, both ways.' },
     { id: 'boxoffice', label: 'Box office', desc: 'Which country the box office page shows.' }
   ]},
   { group: 'Plex', items: [
@@ -112,6 +115,7 @@ function stateOf(id) {
   const s = current.services || {};
   if (id === 'tmdb') return current.tmdb?.apiKey || current.tmdb?.readToken ? '' : 'Not set up';
   if (id === 'imdb') return current.omdb?.apiKey ? '' : 'Not set up';
+  if (id === 'trakt') return current.trakt?.clientId ? '' : 'Not set up';
   if (['plex', 'tautulli', 'radarr', 'sonarr', 'sabnzbd', 'gluetun'].includes(id)) return s[id]?.url ? '' : 'Not set up';
   if (id === 'telegram' || id === 'discord') return current[id]?.enabled ? '' : 'Off';
   if (id === 'ai') return current.ai?.provider && current.ai.provider !== 'none' ? '' : 'Off';
@@ -389,6 +393,12 @@ function renderTab(tab) {
         + field('Read token', 'tmdb.readToken', current.tmdb.readToken, { hint: 'Version 4. Used first when both are filled in.' }), testBlock('tmdb'))
       + group('Region', field('Country', 'tmdb.region', current.tmdb.region, { ph: 'GR', hint: 'Two letters, such as GR or US.' })
         + field('Language', 'tmdb.language', current.tmdb.language, { ph: 'en-US', hint: 'For titles and descriptions.' }));
+
+    case 'trakt':
+      return intro('With one free Trakt app for this server, each person can connect their own Trakt account.', ['Make the app on Trakt', 'https://app.trakt.tv/settings/apps/api/new'])
+      + group('', field('Client ID', 'trakt.clientId', current.trakt?.clientId || '', { hint: 'Trakt shows it on the page of your app. NickSeer does not need a Client Secret.' }), testBlock('trakt'))
+      + group('What it does', row('Seen it', 'Goes to the Trakt history of the person who pressed it.', '') + row('Watched on Trakt', 'Is not suggested on that person\'s Home any more.', '') + row('Connect', 'Each person does it from the menu under their picture.', ''))
+      + '<p class="st-aside">Trakt asks for a verified GitHub account to make an app, and up to 16 people you invite there can connect. NickSeer uses Trakt but is not endorsed or certified by Trakt.</p>';
 
     case 'imdb':
       return intro('IMDb scores come through OMDb, which has a free key.', ['Get a key from OMDb', 'https://www.omdbapi.com/apikey.aspx'])
@@ -901,6 +911,7 @@ async function testService(service, alertType = null) {
 function buildPayloadFor(service) {
   if (service === 'tmdb') return { tmdb: current.tmdb };
   if (service === 'omdb') return { omdb: current.omdb };
+  if (service === 'trakt') return { trakt: current.trakt };
   if (service === 'telegram') return { telegram: current.telegram };
   if (service === 'discord') return { discord: current.discord };
   return { services: { [service]: current.services[service] } };

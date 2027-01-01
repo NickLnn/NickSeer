@@ -11,6 +11,7 @@
 import fs from 'fs';
 import path from 'path';
 import { CONFIG_DIR } from '../config.js';
+import trakt from './trakt.js';
 
 const FILE = path.join(CONFIG_DIR, 'taste.json');
 const REST_DAYS = 14;       // passed-over titles may come back after this
@@ -56,6 +57,8 @@ export const dayOf = (now = Date.now()) => Math.floor((now - new Date(now).getTi
 
 export function notInterested(who) { return new Set(Object.keys(read(who).no)); }
 export function seenElsewhere(who) { return new Set(Object.keys(read(who).saw)); }
+// The same, with what they watched on their own Trakt account.
+export function seenAnywhere(who) { return new Set([...seenElsewhere(who), ...trakt.seenOn(who)]); }
 export function setNotInterested(who, media, id, on) { mark('no', who, media, id, on); }
 export function setSeen(who, media, id, on) { mark('saw', who, media, id, on); }
 // Said yes to: [{ media, id, at }], latest first.
@@ -132,4 +135,4 @@ export function noteShown(who, keys, today = dayOf()) {
 // A new account with the same name must not inherit the old one's choices.
 export function forget(who) { if (all().people[keyOf(who)]) { delete state.people[keyOf(who)]; save(); } }
 
-export default { wants, deck, setDeck, answer, notInterested, setNotInterested, seenElsewhere, setSeen, likes, setLikes, askedAlready, stopAsking, shownFactor, noteShown, forget, dayOf };
+export default { wants, deck, setDeck, answer, notInterested, setNotInterested, seenElsewhere, seenAnywhere, setSeen, likes, setLikes, askedAlready, stopAsking, shownFactor, noteShown, forget, dayOf };

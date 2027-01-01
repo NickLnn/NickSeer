@@ -135,6 +135,7 @@ document.addEventListener('click', (e) => {
 //     Focus into results now only happens on an intentional ArrowDown/Enter.
 import { toast, el, api, stars, authToken , escHTML, hasCache, clearApiCache, prefetch, castTileHTML } from './util.js';
 import { openSettings, LOGOS } from './settings.js';
+import { traktSeen } from './trakt.js';
 import { setFocus } from './nav.js';
 import { simpleRequestHtml, wireSimpleRequest } from './reqquality.js';
 import { ICON, brandSvg } from './logos.js';
@@ -1825,11 +1826,12 @@ const notInterested = {
     }
     return notWanted;
   },
-  async set(media, id, on, kind = 'no') {
+  async set(media, id, on, kind = 'no', title = '') {
     const mine = await this.load();
     const r = await api('/api/discover/not-interested' + userQuery(), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ media, id, on, kind }) });
     if (!r?.ok) throw new Error(r?.error || 'not saved');
     mine[kind][on ? 'add' : 'delete'](`${media}:${id}`);
+    if (kind === 'seen') traktSeen({ media, id, title }, on);
     const hide = mine.no.has(`${media}:${id}`) || mine.seen.has(`${media}:${id}`);
     // The browser's own copy of Home still has it.
     clearApiCache('/api/discover/home'); clearApiCache('/api/discover/not-interested');
@@ -1838,13 +1840,14 @@ const notInterested = {
     document.querySelectorAll(`#homePerso .card[data-media="${media}"][data-id="${id}"]`).forEach((c) => { c.hidden = hide; c.style.display = hide ? 'none' : ''; });
   }
 };
+document.addEventListener('trakt:changed', () => clearApiCache('/api/discover/'));
 // What the blocks on Home (homeblocks.js) need from here.
 const blockHelpers = {
   normalize: (c, m) => normalize(c, m), openCollection: (id, name) => window.openCollectionModal?.(id, name),
   openDetail: (i) => openDetail(i), prefetchDetail: (i) => prefetchDetail(i), request: (i) => openRequestModal(i),
   activate: (...a) => bindCardActivate(...a), rail: (n) => railWithArrows(n), sized: (u, s) => tmdbSized(u, s), logoTone: (i) => logoTone(i),
   status: (media, id) => window.mediaStatusCache?.[titleKey(media, id)], loadStatuses: (l) => loadStatuses(l),
-  mark: (c, on, kind) => notInterested.set(c.media, c.id, on, kind),
+  mark: (c, on, kind) => notInterested.set(c.media, c.id, on, kind, c.title), traktSeen,
   forgetMarks: () => { notWanted = null; clearApiCache('/api/discover/home'); clearApiCache('/api/discover/not-interested'); },
   calm: () => { try { return matchMedia('(prefers-reduced-motion: reduce)').matches; } catch { return false; } }
 };

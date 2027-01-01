@@ -172,7 +172,7 @@ export function renderTitlePage(cardEl, d, item, h, { loading = false } = {}) {
     const on = !marks[kind];
     marks[kind] = on; drawActions();
     actions.querySelector('.tp-' + kind)?.focus({ preventScroll: true });
-    try { await h.notInterested.set(d.media, d.id, on, kind); toast(!on ? 'It can be suggested again' : kind === 'seen' ? 'Marked as seen' : 'We won\'t suggest it again', 'ok'); }
+    try { await h.notInterested.set(d.media, d.id, on, kind, d.title); toast(!on ? 'It can be suggested again' : kind === 'seen' ? 'Marked as seen' : 'We won\'t suggest it again', 'ok'); }
     catch { marks[kind] = !on; drawActions(); toast('Could not save it, try again', 'bad'); }
   }
   function drawActions() {

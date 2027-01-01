@@ -337,7 +337,7 @@ router.get('/ai-suggest', async (req, res) => {
     const wait = req.query.wait === '1' && req.isWarm === true;
     const { value, pending } = await twoPhase({ key, ttl: TTL_DAY, quick, refine, force: isForce(req), wait });
     const who = activeUser !== 'all' ? activeUser : '';
-    const no = new Set([...store.notInterested(who), ...store.seenElsewhere(who)]);
+    const no = new Set([...store.notInterested(who), ...store.seenAnywhere(who)]);
     res.json({ ...value, items: (value.items || []).filter((c) => !no.has(`${c.media}:${c.id}`)), pending, aiConfigured: aiOn, aiName: aiOn ? outside(cfg.ai) : '', tuning: T });
   } catch (e) { res.status(200).json({ error: e.message, items: [], aiConfigured: aiOn }); }
 });

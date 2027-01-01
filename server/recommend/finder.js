@@ -6,6 +6,7 @@ import engine, { tasteFilter, genreAffinity } from './engine.js';
 import tmdb from '../services/tmdb.js';
 import plex from '../services/plex.js';
 import store from '../services/tastestore.js';
+import trakt from '../services/trakt.js';
 import { cached, TTL_DAY } from '../lib/cache.js';
 import { mapLimit } from '../lib/async.js';
 import { topicOf, labelOf, isAbout, isCentral } from './topics.js';
@@ -86,12 +87,13 @@ export async function personOf(userId) {
     return { ...t, items: null, titles: null, done, seeds, mixed, taste: tasteFilter(seeds), affinity: genreAffinity(seeds) };
   });
   // Marked in the last ten minutes: counts at once.
-  const no = store.notInterested(userId), saw = store.seenElsewhere(userId);
+  const no = store.notInterested(userId), saw = store.seenElsewhere(userId), all = new Set([...saw, ...trakt.seenOn(userId)]);
   const visible = (e) => e?.ratingKey && (!t.marks || t.marks.visible.has(String(e.ratingKey)));
   return {
     ...t, no,
-    seenIt: (c, e) => saw.has(`${c.media}:${c.id}`) || (!t.mixed && t.seen.has(c, e?.ratingKey)),
-    finished: (c, e) => saw.has(`${c.media}:${c.id}`) || (!t.mixed && t.done.has(c, e?.ratingKey)),
+    seenIt: (c, e) => all.has(`${c.media}:${c.id}`) || (!t.mixed && t.seen.has(c, e?.ratingKey)),
+    // A series on Trakt may have been started only.
+    finished: (c, e) => (c.media === 'movie' ? all : saw).has(`${c.media}:${c.id}`) || (!t.mixed && t.done.has(c, e?.ratingKey)),
     // In the library AND in a part of it this person can open.
     entryOf: (c) => { const e = t.map ? plex.isMediaInLibrary(t.map, { id: c.id, media: c.media, title: c.title || c.name, originalTitle: c.original_title || c.original_name, year: yearOf(c) || '' }) : null; return visible(e) ? e : null; },
     owned: (c) => !!(t.map && plex.isMediaInLibrary(t.map, { id: c.id, media: c.media, title: c.title || c.name, year: yearOf(c) || '' })),

@@ -518,6 +518,55 @@ await test('malformed tokens are rejected without throwing', () => {
     assert.deepEqual(E.signalsFrom({ seen: ['tv:7'], likes: [{ media: 'tv', id: 7, title: 'T', at: ms }] }, 'Maria', { now: ms }).map((x) => x.via), ['like']);
     assert.deepEqual(E.signalsFrom({ requests: [rq('', 1), rq(undefined, 2)] }, '', { now: ms }), [], 'nobody signed in');
   });
+  await test('trakt: both ways, own entries only, no duplicates, renewed keys kept, and nobody else touched', async () => {
+    const trakt = await import('../server/services/trakt.js'), T = (await import('../server/services/tastestore.js')).default, { fakeTrakt } = await import('./sandbox/faketrakt.mjs'), fsx = await import('fs'), { redacted, save, load } = await import('../server/config.js');
+    const keep = { ...trakt.net }, t = fakeTrakt({ watched: { movies: [11, 12, 13], shows: [50] }, pageSize: 2 }), file = () => JSON.parse(fsx.readFileSync(process.env.CONFIG_DIR + '/trakt.json', 'utf8')).people, plays = (id) => t.history.filter((h) => h.tmdb === id).length;
+    Object.assign(trakt.net, { fetch: t.fetch, wait: async () => {}, clientId: () => 'good-id' }); trakt.reset();
+    const now = Date.now; let later = 0; Date.now = () => now() + later;
+    try {
+      assert.equal(trakt.state('ann').connected, false); assert.equal(trakt.seenOn('ann').size, 0); assert.equal(await trakt.tell('ann', 'movie', 1, true), 'off'); assert.equal(t.log.length, 0, 'nothing is sent for people without Trakt');
+      await assert.rejects(trakt.begin(''), /Sign in/);
+      t.approve = false; const c = await trakt.begin('Ann'); assert.equal(c.code, 'K7QM2XPA'); assert.ok(!JSON.stringify(c).includes('dev0'), 'the secret half stays here');
+      assert.equal(await trakt.check('ann'), 'wait'); const n = t.log.length; assert.equal(await trakt.check('ann'), 'wait'); assert.equal(t.log.length, n, 'not asked faster than allowed');
+      assert.equal(await trakt.check('bo'), 'late', 'a code belongs to one person');
+      t.approve = true; later += 2000; assert.equal(await trakt.check('ann'), 'ok');
+      const s = trakt.state('ann'); assert.deepEqual([s.name, s.movies, s.series], ['anna_films', 3, 1], 'every page is read'); assert.ok(!/access-|renew-/.test(JSON.stringify(s)), 'no key leaves the server');
+      // In
+      assert.ok(T.seenAnywhere('ann').has('movie:11') && T.seenAnywhere('ann').has('tv:50')); assert.equal(T.seenAnywhere('bo').size, 0); assert.equal(T.seenElsewhere('ann').size, 0);
+      // Out
+      assert.equal(await trakt.tell('ann', 'movie', 99, true), 'added'); assert.equal(plays(99), 1); assert.equal(t.log.find((x) => x.path === '/sync/history').body.movies[0].watched_at, 'unknown');
+      assert.equal(await trakt.tell('ann', 'movie', 99, true), 'already'); assert.equal(plays(99), 1);
+      t.history.push({ id: 9999, type: 'movie', tmdb: 99, watched_at: '2026-12-31T00:00:00.000Z' });
+      assert.equal(await trakt.tell('ann', 'movie', 99, false), 'removed'); assert.deepEqual(t.history.filter((h) => h.tmdb === 99).map((h) => h.id), [9999], 'a real play stays');
+      assert.equal(await trakt.tell('ann', 'movie', 11, true), 'already'); assert.equal(await trakt.tell('ann', 'movie', 11, false), 'kept'); assert.equal(plays(11), 1, 'never takes out what it did not add');
+      assert.equal(await trakt.tell('ann', 'tv', 60, true), 'ask'); assert.equal(plays(60), 0); assert.equal(await trakt.tell('ann', 'tv', 60, true, true), 'added'); assert.equal(plays(60), 3); assert.equal(await trakt.tell('ann', 'tv', 60, false), 'removed'); assert.equal(plays(60), 0);
+      assert.equal(await trakt.tell('ann', 'tv', 50, true), 'already', 'a started series is not sent twice');
+      t.unknown.add(77); assert.equal(await trakt.tell('ann', 'movie', 77, true), 'missing'); assert.throws(() => trakt.tell('ann', 'person', 1, true), /bad title/);
+      assert.deepEqual(await Promise.all([trakt.tell('ann', 'movie', 88, true), trakt.tell('ann', 'movie', 88, false)]), ['added', 'removed']); assert.equal(plays(88), 0, 'an undo never overtakes');
+      // Away for a while: kept, sent once later.
+      t.down = true; assert.equal(await trakt.tell('ann', 'movie', 70, true), 'later'); assert.equal(trakt.state('ann').waiting, 1); t.down = false; await trakt.sync('ann'); assert.equal(plays(70), 1); assert.equal(trakt.state('ann').waiting, 0); await trakt.sync('ann'); assert.equal(plays(70), 1);
+      // Keys run out after 7 days; the new pair is on the disk at once, and survives a restart.
+      later += 8 * 86400000; const old = file().ann.refresh; await Promise.all([trakt.sync('ann'), trakt.tell('ann', 'movie', 71, true)]);
+      assert.notEqual(file().ann.refresh, old); assert.equal(t.log.filter((x) => x.path === '/oauth/token').length, 1, 'renewed once'); trakt.reset(); await trakt.sync('ann'); assert.equal(trakt.state('ann').connected, true);
+      t.keys.clear(); await trakt.sync('ann'); assert.equal(trakt.state('ann').broken, false, 'a lost key is renewed');
+      t.keys.clear(); t.renewals.clear(); await assert.rejects(trakt.sync('ann'), /connect again/); assert.equal(trakt.state('ann').broken, true); assert.ok(trakt.seenOn('ann').has('movie:11'), 'what was known stays'); const quiet = t.log.length; assert.equal(await trakt.tell('ann', 'movie', 72, true), 'later'); assert.equal(t.log.length, quiet);
+      await trakt.begin('ann'); assert.equal(await trakt.check('ann'), 'ok'); assert.equal(plays(72), 1, 'sent after connecting again');
+      await trakt.disconnect('ann'); assert.equal(trakt.state('ann').connected, false); assert.equal(file().ann, undefined); assert.equal(t.log.at(-1).path, '/oauth/revoke');
+      await trakt.begin('ann'); await trakt.check('ann'); trakt.forget('ANN'); assert.equal(trakt.state('ann').connected, false);
+      const before = load().trakt; save({ ...load(), trakt: { clientId: 'abcdefgh12345678' } }); assert.ok(!redacted().trakt.clientId.includes('abcdefgh')); save({ ...load(), trakt: before });
+    } finally { Date.now = now; Object.assign(trakt.net, keep); trakt.reset(); fsx.rmSync(process.env.CONFIG_DIR + '/trakt.json', { force: true }); }
+  });
+  await test('trakt: only the signed-in person, never somebody an admin looks at', async () => {
+    const router = (await import('../server/routes/mine.js')).default, trakt = (await import('../server/services/trakt.js')).default, tell = trakt.tell, sent = []; trakt.tell = async (...a) => { sent.push(a[0]); return 'added'; };
+    const ask = (method, path, user, body = {}) => new Promise((done) => { const res = { code: 200, status(c) { this.code = c; return this; }, json(b) { done([this.code, b]); } }, l = router.stack.find((x) => x.method === method && x.routePath === path); [l.handler ?? l.handlers].flat().at(-1)({ method, query: {}, user, body, params: {} }, res); });
+    try {
+      const b = { media: 'movie', id: 5, on: true };
+      assert.equal((await ask('POST', '/trakt/seen', { username: 'ann', role: 'user' }, { ...b, who: 'Ann' }))[1].now, 'added'); assert.deepEqual(sent, ['ann']);
+      assert.equal((await ask('POST', '/trakt/seen', { username: 'own', role: 'admin' }, { ...b, who: 'ann' }))[1].now, 'off'); assert.equal((await ask('POST', '/trakt/seen', { username: 'own', role: 'admin' }, b))[1].now, 'off');
+      assert.equal((await ask('POST', '/trakt/seen', { username: 'ann', actingAdmin: 'own' }, { ...b, who: 'ann' }))[0], 403); assert.equal((await ask('GET', '/trakt', { username: 'ann', actingAdmin: 'own' }))[0], 403);
+      assert.match((await ask('POST', '/trakt/connect', null))[1].error, /Sign in/); assert.deepEqual(sent, ['ann']);
+    } finally { trakt.tell = tell; }
+  });
   await test('not interested: only real titles are accepted', async () => {
     for (const [m, i] of [['person', 1], ['movie', '1x'], ['movie', ''], ['tv', '__proto__']]) assert.throws(() => S.setNotInterested('nobody-here', m, i, true));
   });

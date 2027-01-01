@@ -30,6 +30,8 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { makeSandboxLibrary } from './library.mjs';
+import { fakeTrakt } from './faketrakt.mjs';
+import trakt, { net as traktNet } from '../../server/services/trakt.js';
 
 // As long as real ones get (the server cuts them at 60 characters).
 const AI_REASONS = ['Gritty crime saga with intense drama', 'Slow-burn mystery, like Severance', 'Because you finished Dune', 'Extraordinarily atmospheric psychological thriller, brooding'];
@@ -480,7 +482,32 @@ const sbWatch = { ok: true, enabled: false, everyMinutes: 5, last: null, error: 
   { id: 'u2', name: 'kostas.with.a.very.long.plex.username.that.never.ends', account: null, method: 'friend', on: false, count: null, error: null, note: null },
   { id: 'u3', name: 'Hidden ' + XSS, account: null, method: 'friend', on: false, count: null, error: null, note: null }
 ] };
+// The real services/trakt.js, talking to a pretend Trakt. Nothing goes to trakt.tv.
+const sbTrakt = { id: 'good-id', t: null, polls: 0 }; let sbWho = '';
+function sbTraktOn() {
+  if (sbTrakt.t) return sbTrakt.t;
+  const p = homeRows()[0].items.slice(0, 3), many = (n, from) => Array.from({ length: n }, (_, i) => from + i);
+  const t = sbTrakt.t = fakeTrakt({ watched: { movies: [...p.filter((c) => c.media === 'movie').map((c) => c.id), ...many(137, 9100000)], shows: [...p.filter((c) => c.media === 'tv').map((c) => c.id), ...many(41, 9200000)] } });
+  t.sample = p.map((c) => c.title);
+  return t;
+}
+Object.assign(traktNet, { clientId: () => sbTrakt.id, fetch: (u, o) => { const t = sbTraktOn(); if (String(u).endsWith('/device/token')) t.approve = ++sbTrakt.polls > (sbTrakt.hold || 2); return t.fetch(u, o); } });
+async function sbTraktApi(pathname, body, req) {
+  const me = sbViewer(req), name = me?.username || '', what = pathname.split('/')[4] || '', st = () => ({ signedIn: !!name, me: name, ...trakt.state(name) });
+  if (me?.actingAdmin) return { __status: 403, error: 'Only ' + name + ' can use this.' };
+  if (!what) return st();
+  try {
+    if (what === 'connect') { sbTrakt.polls = 0; return { ok: true, ...await trakt.begin(name) }; }
+    if (what === 'check') return { ok: true, now: await trakt.check(name), ...trakt.state(name) };
+    if (what === 'read') { await trakt.sync(name); return { ok: true, ...trakt.state(name) }; }
+    if (what === 'disconnect') { await trakt.disconnect(name); return { ok: true, ...trakt.state(name) }; }
+    return { ok: true, now: String(body.who || '').toLowerCase() === name.toLowerCase() ? await trakt.tell(name, body.media, body.id, body.on === true, body.all === true) : 'off' };
+  } catch (e) { return { error: e.message }; }
+}
 function sbApi(pathname, url, body, req) {
+  sbWho = sbAuth.on ? sbViewer(req)?.username || '' : '';
+  if (pathname === '/api/sandbox/trakt') { const q = url.searchParams, t = sbTraktOn(); if (q.has('down')) t.down = q.get('down') === '1'; if (q.has('deny')) t.deny = q.get('deny') === '1'; if (q.has('hold')) sbTrakt.hold = Number(q.get('hold')); if (q.has('id')) sbTrakt.id = q.get('id'); if (q.has('lose')) { t.keys.clear(); t.renewals.clear(); } return { sample: t.sample, plays: t.history.length, last: t.history.slice(-3), log: t.log.slice(-12).map(({ path, body }) => ({ path, body: /oauth/.test(path) ? undefined : body })) }; }
+  if (/^\/api\/mine\/trakt(\/|$)/.test(pathname)) return sbTraktApi(pathname, body || {}, req);
   if (pathname === '/api/sandbox/deploy') { sbDeploy.n++; return { deploy: sbDeploy.n }; }
   if (pathname === '/api/sandbox/moprobe') { sbMoProbe.on = url.searchParams.get('on') === '1'; return { on: sbMoProbe.on }; }
   if (pathname === '/api/sandbox/seen') return sbSeen;
@@ -590,7 +617,7 @@ if (REAL_ART) {
   const on = (n) => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10), get = (a, b) => realTmdb.discover('movie', { sort_by: 'popularity.desc', with_original_language: 'en', 'primary_release_date.gte': on(a), 'primary_release_date.lte': on(b) }).then((x) => x.results.filter((c) => c.backdrop_path && c.poster_path).slice(4, 14)).catch(() => []);
   const [soon, fresh] = await Promise.all([get(5, 150), get(-55, -5)]);
   sbSoon = soon.flatMap((c, i) => [c, fresh[i]]).filter(Boolean).map((c) => { const it = makeItem(c.title, c.release_date.slice(0, 4), null, Math.round(c.vote_average * 10) / 10 || null, 'movie'); return Object.assign(it, { date: c.release_date, overview: c.overview, poster: realTmdb.img(c.poster_path, 'w500'), backdrop: realTmdb.img(c.backdrop_path, 'w1280') }, c.release_date > on(0) ? { rating: undefined } : {}); });
-} const sbWant = new Map(), sbHide = (c) => sbNo.has(`${c.media}:${c.id}`) || sbSaw.has(`${c.media}:${c.id}`);
+} const sbWant = new Map(), sbHide = (c) => sbNo.has(`${c.media}:${c.id}`) || sbSaw.has(`${c.media}:${c.id}`) || trakt.seenOn(sbWho).has(`${c.media}:${c.id}`);
 function homeRows() {
   const turn = (a, b) => (a || []).flatMap((x, i) => [x, (b || [])[i]]).filter(Boolean);
   const pool = [...new Map((USE_FIXTURES ? rows.slice(2).flatMap((r) => r.items) : [...turn(rows[4]?.items, rows[5]?.items), ...turn(rows[2]?.items, rows[3]?.items)]).map((i) => [`${i.media}:${i.id}`, i])).values()].map(more), mixed = pool;
@@ -1020,6 +1047,7 @@ function api(pathname, url, body, req) {
       tmdb: { apiKey: '••••••••1234', readToken: '', region: 'GR', language: 'en-US' },
       omdb: { apiKey: '' },
       imdb: { movieListId: '8647021', tvListId: '' },
+      trakt: { clientId: '' },
       boxoffice: { source: 'bom', area: '' },
       ai: { provider: 'none', openaiApiKey: '', openaiModel: 'gpt-4o-mini', ollamaUrl: '', ollamaModel: 'llama3.1', ollamaEmbedModel: 'nomic-embed-text', claudeApiKey: '', claudeModel: '', geminiApiKey: '', geminiModel: '', openrouterApiKey: '', openrouterModel: '' },
       recommendation: { level: 1, historyMonths: 12 },

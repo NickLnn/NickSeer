@@ -5,6 +5,7 @@ import express from '../mini.js';
 import crypto from 'crypto';
 import { load, update, redacted } from '../config.js';
 import tmdb from '../services/tmdb.js';
+import trakt from '../services/trakt.js';
 import omdb from '../services/omdb.js';
 import arr from '../services/arr.js';
 import plex from '../services/plex.js';
@@ -107,6 +108,7 @@ router.post('/test/:service', async (req, res) => {
     let result;
     switch (svc) {
       case 'tmdb':     result = await tmdb.test(); break;
+      case 'trakt':    result = await trakt.test(); break;
       case 'omdb':     result = await omdb.test(); break;
       case 'plex':     result = await plex.test(); break;
       case 'tautulli': result = await tautulli.test(); break;

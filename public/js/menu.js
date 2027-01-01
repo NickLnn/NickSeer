@@ -1,5 +1,6 @@
 import { menuPlace, setMenuPlace, canChoose } from './menuplace.js';
 import { ICON } from './logos.js';
+import { traktState, openTrakt, TRAKT_ICON } from './trakt.js';
 import { escHTML } from './util.js';
 import { plexOAuthFlow } from './login-enhance.js';
 import { pushStatus, enablePush, disablePush } from './push-client.js';
@@ -60,6 +61,7 @@ async function build() {
     const pkCount = (me && !me.actingAdmin && passkeySupported()) ? await passkeyCount() : -1;
     // Your year and the new-episode messages belong to one real account.
     const own = me && !me.actingAdmin ? await api('/api/mine/choices', { force: true }).catch(() => null) : null;
+    const tk = own?.signedIn ? await traktState(true) : null;
     const pushLabel = { on: 'Notifications: On', off: 'Turn on notifications', denied: 'Notifications blocked', 'needs-install': 'Notifications (install app first)' }[push];
     const prof = getProfile();
     const displayName = (me && me.username) || (prof && prof.name) || 'Guest';
@@ -79,6 +81,7 @@ async function build() {
       ${canChoose() ? `<button class="pm-item" data-nav data-act="place"><span class="pm-ic"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="${menuPlace() === 'top' ? 'M9 4v16' : 'M3 9h18'}"/></svg></span> ${menuPlace() === 'top' ? 'Menu on the left' : 'Menu on top'}</button>` : ''}
       ${pushLabel && !(me && me.actingAdmin) ? `<button class="pm-item" data-nav data-act="push" data-push="${push}"><span class="pm-ic">${ICON.bell}</span> ${pushLabel}</button>` : ''}
       ${own?.signedIn && push === 'on' ? `<button class="pm-item" data-nav data-act="episodes" data-on="${own.episodes ? 1 : ''}"><span class="pm-ic">${ICON.clock}</span> New episodes: ${own.episodes ? 'On' : 'Off'}</button>` : ''}
+      ${tk?.ready || tk?.connected ? `<button class="pm-item" data-nav data-act="trakt"><span class="pm-ic">${TRAKT_ICON}</span> ${!tk.connected ? 'Connect Trakt' : tk.broken ? 'Trakt: connect again' : 'Trakt: Connected'}</button>` : ''}
       ${pkCount >= 0 ? `<button class="pm-item" data-nav data-act="passkey" data-count="${pkCount}"><span class="pm-ic">${ICON.key}</span> ${pkCount ? `${passkeyLabel()} sign-in: On` : `Set up ${passkeyLabel()} sign-in`}</button>` : ''}
       ${st.plexLogin ? '<button class="pm-item plex" data-nav data-act="plex"><span class="pm-ic">◐</span> Sign in with Plex</button>' : ''}
       <button class="pm-item danger" data-nav data-act="logout"><span class="pm-ic">${ICON.logout}</span> Log out</button>`;
@@ -111,6 +114,7 @@ function act(kind, btn) {
   else if (kind === 'plex') {
     startPlexLogin();
   }
+  else if (kind === 'trakt') { openTrakt(); }
   else if (kind === 'year') { location.hash = '#year'; }
   else if (kind === 'episodes') {
     const on = !btn?.dataset.on;

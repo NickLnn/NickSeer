@@ -231,7 +231,7 @@ export function homeBlocks(h) {
       sending = sending.then(async () => {
         const r = await api('/api/discover/deck' + h.query, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ media: c.media, id: c.id, say }) }).catch(() => null);
         clearApiCache('/api/discover/deck'); h.forgetMarks();
-        if (r?.ok) { wants = r.wanted || []; drawWants(); return; }
+        if (r?.ok) { if (say === 'seen' || (!say && before === 'seen')) h.traktSeen?.(c, say === 'seen'); wants = r.wanted || []; drawWants(); return; }
         if (before) said[k] = before; else delete said[k];
         draw.deck(); toast(r?.error || 'Could not save it, try again', 'bad');
       });

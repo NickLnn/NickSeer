@@ -24,6 +24,8 @@ const DEFAULTS = {
   tmdb: { apiKey: '', readToken: '', region: 'GR', language: 'en-US' },
   omdb: { apiKey: '' },
   imdb: { movieListId: '8647021', tvListId: '' },
+  // The one code of this server's Trakt app. People connect their own account.
+  trakt: { clientId: '' },
   boxoffice: { source: 'bom', area: '' },
   ai: { provider: 'none', openaiApiKey: '', localApiKey: '', openaiModel: 'gpt-4o-mini', claudeApiKey: '', claudeModel: '', geminiApiKey: '', geminiModel: '', openrouterApiKey: '', openrouterModel: '', ollamaUrl: '', ollamaModel: 'llama3.1', ollamaEmbedModel: 'nomic-embed-text' },
   recommendation: { level: 1, historyMonths: 12 },
@@ -192,6 +194,7 @@ export function redacted() {
   if (c.telegram?.botToken) c.telegram.botToken = mask(c.telegram.botToken);
   if (c.discord?.webhookUrl) c.discord.webhookUrl = mask(c.discord.webhookUrl);
   if (c.api?.key) c.api.key = mask(c.api.key);
+  if (c.trakt?.clientId) c.trakt.clientId = mask(c.trakt.clientId);
   if (c.webhook?.secret) c.webhook.secret = mask(c.webhook.secret);
   if (c.auth) { c.auth.secret = ''; c.auth.users = (c.auth.users || []).map((u) => ({ username: u.username, role: u.role || 'user', plex: !!u.plexId, thumb: u.thumb || '' })); }
   delete c.requests; // large; fetched via its own endpoint

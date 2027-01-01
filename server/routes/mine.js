@@ -5,13 +5,14 @@ import express from '../mini.js';
 import auth from '../services/auth.js';
 import problems from '../services/problems.js';
 import choices from '../services/choices.js';
+import trakt from '../services/trakt.js';
 import push from '../services/push.js';
 import plex from '../services/plex.js';
 import tmdb from '../services/tmdb.js';
 import ratings from '../services/ratings.js';
 import finder from '../recommend/finder.js';
 import { yearOf } from '../recommend/year.js';
-import { briefOf } from '../recommend/engine.js';
+import { briefOf, forgetRows } from '../recommend/engine.js';
 import * as telegram from '../services/telegram.js';
 import * as discord from '../services/discord.js';
 import { cached, TTL_HOUR } from '../lib/cache.js';
@@ -53,6 +54,24 @@ router.post('/choices', (req, res) => {
   if (acting(req, res)) return;
   try { res.json({ ok: true, ...choices.set(meOf(req), String(req.body?.name || ''), req.body?.on === true) }); } catch (e) { fail(res, e); }
 });
+
+// ---- Trakt ----
+// Only ever the signed-in person's own account; the keys never leave the server.
+const traktOf = (req) => ({ signedIn: !!meOf(req), me: meOf(req), ...trakt.state(meOf(req)) });
+const ownTrakt = (job) => async (req, res) => {
+  if (acting(req, res)) return;
+  const me = meOf(req);
+  if (!me) return fail(res, new Error('Sign in first.'));
+  try { res.json({ ok: true, ...await job(me, req.body || {}) }); } catch (e) { console.warn('[trakt]', e.message); fail(res, e.name === 'TimeoutError' || e.message === 'fetch failed' ? new Error('Trakt does not answer just now. Try again in a minute.') : e); }
+};
+router.get('/trakt', (req, res) => { if (!acting(req, res)) res.json(traktOf(req)); });
+router.post('/trakt/connect', ownTrakt((me) => { if (!allow(`trakt:${me}`, 6, 10 * 60000)) throw new Error('Many tries at once. Try again in a few minutes.'); return trakt.begin(me); }));
+router.post('/trakt/check', ownTrakt(async (me) => { const now = await trakt.check(me); if (now === 'ok') forgetRows(me); return { now, ...trakt.state(me) }; }));
+router.post('/trakt/read', ownTrakt(async (me) => { if (!allow(`trakt-read:${me}`, 4, 60000)) throw new Error('It was read just now.'); await trakt.sync(me); return trakt.state(me); }));
+router.post('/trakt/disconnect', ownTrakt(async (me) => { await trakt.disconnect(me); forgetRows(me); return trakt.state(me); }));
+// An admin browsing with somebody else's profile marks things for them, so that
+// must not end up in the admin's own Trakt: `who` has to be the signed-in person.
+router.post('/trakt/seen', ownTrakt(async (me, b) => (String(b.who || '').toLowerCase() === me.toLowerCase() ? { now: await trakt.tell(me, b.media, b.id, b.on === true, b.all === true) } : { now: 'off' })));
 
 // ---- your year ----
 router.get('/year', async (req, res) => {

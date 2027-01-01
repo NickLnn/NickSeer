@@ -308,7 +308,7 @@ export async function tasteOf(userId, { max = 24, months = load().recommendation
   const room = { like: 20, request: 6, watchlist: 6, seen: 6, want: 6 };
   const seeds = max ? [...watchedSeeds, ...wishes.filter((s) => room[s.via]-- > 0)].sort((a, b) => b.weight - a.weight) : [];
   for (const s of wishes) if (s.via === 'like') seen.ids.add(`${s.media}:${s.id}`);
-  for (const k of store.seenElsewhere(userId)) seen.ids.add(k);
+  for (const k of store.seenAnywhere(userId)) seen.ids.add(k);
   return { items, titles, seeds, wishes, seen, map, no, marks, marksFailed };
 }
 
@@ -607,7 +607,7 @@ async function compute({ userId, level, day, extra = '' }) {
 export async function recommend(opts = {}) {
   const r = await saved(opts);
   // Marked since these rows were made: gone at once, not at the next rebuild.
-  const no = new Set([...store.notInterested(opts.userId), ...store.seenElsewhere(opts.userId)]);
+  const no = new Set([...store.notInterested(opts.userId), ...store.seenAnywhere(opts.userId)]);
   // Too little to go by: ask for a few titles they like (once), and let people
   // who answered change it for as long as it still matters.
   const few = r.reason !== 'nobody' && r.watched != null && r.watched < 5, picked = store.likes(opts.userId).length > 0;
