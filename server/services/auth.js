@@ -306,7 +306,7 @@ export async function login(username, password) {
 //     alone. It is linked once only if it has no Plex link yet AND is not an
 //     admin (an unlinked admin is linked only for the server owner).
 //     It used to match by name with no other check: a Plex user called
-//     "babis" became the local account "Babis" without its password.
+//     "petros" became the local account "Petros" without its password.
 //   * The very first account becomes admin only for the server owner.
 // Throws an Error with a user-facing message when sign-in is refused.
 export function upsertPlexUser(account, access = { verified: false }) {

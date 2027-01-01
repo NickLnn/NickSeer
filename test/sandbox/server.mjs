@@ -217,7 +217,7 @@ function liveNow() {
     count: 3, totalBandwidth: 112400,
     sessions: [
       base(mv, {
-        user: 'NickLn', grandparent: '', type: 'movie', state: 'playing', sessionKey: '41',
+        user: 'Orestis', grandparent: '', type: 'movie', state: 'playing', sessionKey: '41',
         player: 'SHIELD Android TV', device: 'Android', resolution: '4k', is4k: true,
         videoCodec: 'HEVC', dynamicRange: 'HDR10', audioCodec: 'AAC', audioChannels: '5.1',
         videoDecision: 'transcode', audioDecision: 'transcode', transcode: 'transcode', container: 'MKV', bandwidth: 89600,
@@ -283,7 +283,7 @@ const TAUT = await import('../../server/services/tautulli.js');
 const sbPic = (a, b) => 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><rect width="40" height="40" fill="${a}"/><circle cx="20" cy="16" r="7" fill="${b}"/><path d="M6 40a14 14 0 0 1 28 0" fill="${b}"/></svg>`);
 // One without a picture and one whose picture does not load.
 const H_FACE = (id) => ({ 11: sbPic('#2f6f62', '#e9d3b4'), 12: 'http://127.0.0.1:9/missing.png', 13: sbPic('#8a4b5e', '#f3d9c9') }[id] || '');
-const H_USERS = [[11, 'alex'], [12, 'NickLn'], [13, 'Maria'], [14, 'Guest']];
+const H_USERS = [[11, 'alex'], [12, 'Orestis'], [13, 'Maria'], [14, 'Guest']];
 const H_PLAYERS = [['webOS', 'LG OLED65C1', 'Plex for LG'], ['Tizen', 'Samsung TV', 'Plex for Samsung'], ['Android', 'Pixel 8', 'Plex for Android'], ['iOS', 'iPhone', 'Plex for iOS'], ['Chrome', 'Chrome', 'Plex Web'], ['tvOS', 'Apple TV', 'Plex for Apple TV'], ['Roku', 'Roku Ultra', 'Plex for Roku'], ['Xbox', 'Xbox Series X', 'Plex for Xbox'], ['Windows', 'PC', 'Plex for Windows'], ['Playstation', 'PS5', 'Plex for PlayStation']];
 // [video_decision, audio_decision, transcode_decision, extra raw stream fields]
 const H_PROFILES = [

@@ -1037,7 +1037,7 @@ await test('malformed tokens are rejected without throwing', () => {
   const saved = { set: arr.monitoredSet, cat: arr.monitoredCatalog, lib: plex.libraryMap, det: tmdb.details, find: tmdb.find, fetch: globalThis.fetch };
   // key -> title. guid ids: tmdb = the number.
   const T = (n, type = 'movie') => ({ key: 'k' + n, n, type, title: 'Title ' + n });
-  const lists = { uMaria: [T(1)], uKostas: [T(2)], uLeda: [] };
+  const lists = { uMaria: [T(1)], uKostas: [T(2)], uLydia: [] };
   let mariaToken = true, tmdbDown = false, metaCalls = 0, kostasPrivate = false;
   const guid = (t) => [{ id: 'imdb://tt' + t.n }, { id: 'tmdb://' + t.n }];
   const J = (b, status = 200) => new Response(JSON.stringify(b), { status });
@@ -1052,7 +1052,7 @@ await test('malformed tokens are rejected without throwing', () => {
     }
     if (url.host === 'community.plex.tv') {
       const { query, variables: v } = JSON.parse(o.body);
-      if (query.includes('allFriendsV2')) return J({ data: { allFriendsV2: [['uMaria', 'maria_plex'], ['uKostas', 'kostas'], ['uLeda', 'leda_plex']].map(([id, username]) => ({ user: { id, username, displayName: '' } })) } });
+      if (query.includes('allFriendsV2')) return J({ data: { allFriendsV2: [['uMaria', 'maria_plex'], ['uKostas', 'kostas'], ['uLydia', 'lydia_plex']].map(([id, username]) => ({ user: { id, username, displayName: '' } })) } });
       if (v.uuid === 'uKostas' && kostasPrivate) return J({ data: { user: null } });
       const from = Number(v.after || 0), all = lists[v.uuid];
       return J({ data: { user: { watchlist: { nodes: all.slice(from, from + v.first).map((t) => ({ id: t.key, title: t.title, type: t.type.toUpperCase() })), pageInfo: { hasNextPage: from + v.first < all.length, endCursor: String(from + v.first) } } } } });
@@ -1074,7 +1074,7 @@ await test('malformed tokens are rejected without throwing', () => {
   await test('watchlist: off by default, and lists friends without the owner or any token', async () => {
     const s = await wl.status();
     assert.equal(s.enabled, false);
-    assert.deepEqual(s.people.map((p) => [p.name, p.account, p.method, p.on]), [['kostas', 'Kostas', 'friend', false], ['leda_plex', null, 'friend', false], ['Maria', 'Maria', 'own', false]]);
+    assert.deepEqual(s.people.map((p) => [p.name, p.account, p.method, p.on]), [['kostas', 'Kostas', 'friend', false], ['lydia_plex', null, 'friend', false], ['Maria', 'Maria', 'own', false]]);
     assert.equal(/"(owner|maria)"/.test(JSON.stringify(s)), false);
   });
   await test('watchlist: what is already on a list when a person is included is not requested', async () => {
@@ -1082,10 +1082,10 @@ await test('malformed tokens are rejected without throwing', () => {
     assert.equal(reqs().length, 0);
   });
   await test('watchlist: a new title is queued under the right account, by both methods, even with approvals off', async () => {
-    lists.uMaria.unshift(T(3, 'show')); lists.uKostas.push(T(4)); lists.uLeda.push(T(5));
+    lists.uMaria.unshift(T(3, 'show')); lists.uKostas.push(T(4)); lists.uLydia.push(T(5));
     await wl.run();
     const by = Object.fromEntries(reqs().map((r) => [r.title, r]));
-    assert.deepEqual(Object.keys(by).sort(), ['Title 3', 'Title 4']);   // Leda is not included
+    assert.deepEqual(Object.keys(by).sort(), ['Title 3', 'Title 4']);   // Lydia is not included
     const [a, b] = [by['Title 3'], by['Title 4']];
     assert.deepEqual([a.by, a.media, a.tmdbId, a.tvdbId, a.status, a.source, a.seasons], ['Maria', 'tv', 3, 9003, 'pending', 'watchlist', []]);
     assert.deepEqual([b.by, b.media, b.status, b.byRole], ['Kostas', 'movie', 'pending', 'user']);
