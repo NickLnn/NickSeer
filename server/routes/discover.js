@@ -277,7 +277,7 @@ router.get('/shows/ready', async (req, res) => { try { res.json(await browse.rea
 // Who actually opens AI Suggestions, so the pre-warm (index.js) only spends
 // the local model on them: one rerank is ~25 s of 8 CPU cores, and warming
 // every account (13 in a row) tied the model up for minutes after each restart
-// and every 6 h — including accounts such as "Discord Requester" that never
+// and every 6 h — including accounts that never
 // open the page. Stored as { profile: lastOpenedMs } in settings `aiSeen`;
 // written at most every 12 h per profile.
 const AI_SEEN_WRITE_MS = 12 * 3600 * 1000;
